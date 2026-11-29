@@ -394,18 +394,19 @@ struct WordDeletionTests {
         let directory = makeTemporaryDirectory("no-speech")
         defer { try? FileManager.default.removeItem(at: directory) }
         let audio = try await MediaFixtures.make(.audioOnly, in: directory, duration: 3)
-        let engine = ScriptedEngine(delay: .milliseconds(300)) { _, _ in [TranscriptSegment(start: 0.5, end: 2.5, text: "one two three four")] }
+        let engine = ScriptedEngine(delay: .milliseconds(300)) { _, _ in [TranscriptSegment(start: 1.2, end: 1.8, text: "one two")] }
         let controller = TranscriptionController(engine: engine, cache: nil, defaults: nil, chunkLength: 3)
         let clip = Clip(url: audio, duration: CMTime(seconds: 3, preferredTimescale: 600))
-        let model = EditorViewModel(analyzedClips: [(clip, makeLevels(loud(3)))], transcription: controller)
+        let model = EditorViewModel(analyzedClips: [(clip, makeLevels(quiet(1.2) + loud(0.6) + quiet(1.2)))], transcription: controller)
 
         model.transcribeAll()
         #expect(model.nonSpeechRanges.isEmpty, "nothing is cut while transcribing")
         #expect(await waitUntil { controller.phase == .finished })
         #expect(controller.completedClipIDs == [clip.id])
 
-        // Speech 0.5–2.5 s: before and after it is cut, keeping 0.1 s next to the words.
-        #expect(matches(model.nonSpeechRanges, [(0, 0.4), (2.6, 3)], tolerance: 0.001))
+        // Speech 1.2–1.8 s (estimated times): the quiet before and after it is
+        // cut, keeping 0.3 s before the words and 0.4 s after.
+        #expect(matches(model.nonSpeechRanges, [(0, 0.9), (2.2, 3)], tolerance: 0.011))
         #expect(model.removedRanges.map(\.reason) == [.noSpeech, .noSpeech])
         #expect(model.skipRanges == model.removedRanges.map(\.range))
 

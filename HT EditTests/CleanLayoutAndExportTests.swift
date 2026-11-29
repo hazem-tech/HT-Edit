@@ -2,7 +2,7 @@
 //  CleanLayoutAndExportTests.swift
 //  HT EditTests
 //
-//  The Clean layout's edit map, line selection, the AI transcript review and
+//  The Clean layout's edit map, word selection, the AI transcript review and
 //  the FCPXML export.
 //
 
@@ -111,20 +111,17 @@ struct TranscriptSelectionTests {
         return (model, directory)
     }
 
-    @Test func clickingALinesEmptySpaceSelectsTheLine() async throws {
+    @Test func shiftClickSelectsARangeAndDeleteCutsIt() async throws {
         let (model, directory) = try await makeModel()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let segments = model.timelineTranscript
         let words = model.timelineWords
 
-        model.selectWords(inSegment: segments[1].id)
+        model.selectWord(at: 2)
+        model.selectWord(at: 4, extending: true)
         #expect(model.selectedWordIDs == Set(words[2...4].map(\.id)))
         model.toggleSelectedWords()
-        #expect(model.deletedWordIDs == Set(words[2...4].map(\.id)), "⌫ cuts the whole line")
+        #expect(model.deletedWordIDs == Set(words[2...4].map(\.id)), "⌫ cuts the range")
         #expect(model.wordCuts.count == 1)
-
-        model.selectWords(inSegment: "no such line")
-        #expect(model.selectedWordIDs == Set(words[2...4].map(\.id)))
     }
 
     @Test func cleanSelectsOnlyTheWordsItShows() async throws {
@@ -142,8 +139,6 @@ struct TranscriptSelectionTests {
         model.selectWord(at: 1)
         model.selectWord(at: 4, extending: true)
         #expect(model.selectedWordIDs == Set([words[1], words[2], words[4]].map(\.id)))
-        model.selectWords(inSegment: model.timelineTranscript[1].id)
-        #expect(model.selectedWordIDs == Set([words[2], words[4]].map(\.id)))
     }
 
     @Test func reviewHighlightsWordsUntilANewTranscript() async throws {
@@ -322,6 +317,71 @@ struct FCPXMLExporterTests {
         #expect(sequence.attribute(forName: "duration")?.stringValue == "91/30s")
     }
 
+    @Test func captionsAndADisabledAdjustmentClipAreConnectedAboveTheClips() throws {
+        let clips = [
+            FCPXMLClip(media: media("a.mov"), pieces: [KeptPiece(range: 0..<2)]),
+            FCPXMLClip(media: media("b.mov", timecode: CMTime(value: 3600, timescale: 1)), pieces: [KeptPiece(range: 1..<3)]),
+        ]
+        let captions = [Caption(start: 0.5, end: 1, text: "Hello & bye"), Caption(start: 2.5, end: 3, text: "second")]
+        let xml = FCPXMLExporter.document(projectName: "Captions", clips: clips, captions: captions)
+        let document = try XMLDocument(xmlString: xml)
+        #expect(document.rootElement()?.attribute(forName: "version")?.stringValue == "1.13")
+
+        let effects = try document.nodes(forXPath: "//resources/effect") as? [XMLElement] ?? []
+        let adjustmentEffect = try #require(effects.first { $0.attribute(forName: "uid")?.stringValue == "FFAdjustmentEffect" })
+        let titleEffect = try #require(effects.first { $0.attribute(forName: "uid")?.stringValue == FCPXMLTitle.basic.uid })
+
+        // One disabled Adjustment Clip over the whole edit, on the first clip.
+        let adjustments = try document.nodes(forXPath: "//spine/asset-clip[1]/video") as? [XMLElement] ?? []
+        #expect(adjustments.count == 1)
+        let adjustment = try #require(adjustments.first)
+        func attribute(_ element: XMLElement, _ name: String) -> String? { element.attribute(forName: name)?.stringValue }
+        #expect(attribute(adjustment, "ref") == attribute(adjustmentEffect, "id"))
+        #expect(attribute(adjustment, "enabled") == "0")
+        #expect(attribute(adjustment, "lane") == "1")
+        #expect(attribute(adjustment, "offset") == "0s")
+        #expect(attribute(adjustment, "duration") == "4s")
+        #expect(attribute(adjustment, "role") == "adjustments")
+
+        // Each caption is a title on lane 2, placed in the time of the clip it starts in.
+        let first = try document.nodes(forXPath: "//spine/asset-clip[1]/title") as? [XMLElement] ?? []
+        let second = try document.nodes(forXPath: "//spine/asset-clip[2]/title") as? [XMLElement] ?? []
+        #expect(first.count == 1 && second.count == 1)
+        #expect(first.first.flatMap { attribute($0, "ref") } == attribute(titleEffect, "id"))
+        #expect(first.first.flatMap { attribute($0, "lane") } == "2")
+        #expect(first.first.flatMap { attribute($0, "offset") } == "1/2s")
+        #expect(first.first.flatMap { attribute($0, "duration") } == "1/2s")
+        #expect(second.first.flatMap { attribute($0, "offset") } == "7203/2s", "3600 s timecode + 1 s in + 0.5 s")
+        let text = try document.nodes(forXPath: "//spine/asset-clip[1]/title/text/text-style").first?.stringValue
+        #expect(text == "Hello & bye")
+
+        let sequence = try #require(try document.nodes(forXPath: "//sequence").first as? XMLElement)
+        #expect(sequence.attribute(forName: "duration")?.stringValue == "4s")
+    }
+
+    @Test func aPickedTitleTemplateIsUsedForCaptions() throws {
+        let title = FCPXMLTitle(uid: "~/Titles.localized/Mine/Big/Big.moti", name: "Big")
+        let xml = FCPXMLExporter.document(
+            projectName: "Custom",
+            clips: [FCPXMLClip(media: media("a.mov"), pieces: [KeptPiece(range: 0..<2)])],
+            captions: [Caption(start: 0, end: 1, text: "hi")],
+            title: title
+        )
+        let document = try XMLDocument(xmlString: xml)
+        let uids = try document.nodes(forXPath: "//resources/effect/@uid").compactMap(\.stringValue)
+        #expect(uids.contains(title.uid))
+        #expect(!uids.contains(FCPXMLTitle.basic.uid))
+    }
+
+    @Test func titleTemplatesAreFoundByWhereTheyLive() {
+        let user = FCPXMLTitle.template(at: URL(filePath: "/Users/me/Movies/Motion Templates.localized/Titles.localized/My Cat/Big/Big.moti"))
+        #expect(user == FCPXMLTitle(uid: "~/Titles.localized/My Cat/Big/Big.moti", name: "Big"))
+        let builtIn = FCPXMLTitle.template(at: URL(filePath: "/Applications/Final Cut Pro.app/Contents/Templates.localized/Titles.localized/Lower Thirds.localized/Line.localized/Line.moti"))
+        #expect(builtIn?.uid == ".../Titles.localized/Lower Thirds.localized/Line.localized/Line.moti")
+        #expect(FCPXMLTitle.template(at: URL(filePath: "/tmp/loose.moti")) == nil)
+        #expect(FCPXMLTitle.template(at: URL(filePath: "/tmp/Titles.localized/notes.txt")) == nil)
+    }
+
     @Test func audioOnlyClipsHaveNoVideoFormat() throws {
         let xml = FCPXMLExporter.document(projectName: "Audio", clips: [FCPXMLClip(media: media("a.m4a", video: false), pieces: [KeptPiece(range: 0..<1)])])
         let document = try XMLDocument(xmlString: xml)
@@ -341,5 +401,75 @@ struct FCPXMLExporterTests {
         #expect(media.frameDuration != nil)
         #expect(media.hasAudio)
         #expect(media.timecodeStart == .zero)
+    }
+}
+
+struct CaptionPlannerTests {
+
+    private let clip = UUID()
+
+    private func words(_ spec: [(String, Double, Double)]) -> [TimelineWord] {
+        spec.map { text, start, end in
+            TimelineWord(id: "\(text)@\(start)", clipID: clip, start: start, end: end, clipStart: start, clipEnd: end, text: text, isApproximate: false)
+        }
+    }
+
+    private func texts(_ captions: [Caption]) -> [String] { captions.map(\.text) }
+
+    private let whole = EditMap(skips: [], duration: 10)
+
+    @Test func atMostThreeWordsEach() {
+        let all = words([("a", 0, 0.2), ("b", 0.25, 0.45), ("c", 0.5, 0.7), ("d", 0.75, 0.95), ("e", 1, 1.2)])
+        let captions = CaptionPlanner.captions(words: all, deleted: [], map: whole)
+        #expect(texts(captions) == ["a b c", "d e"])
+        #expect(isClose(captions[0].end, 0.75), "stays up until the next one")
+        #expect(isClose(captions[1].end, 1.3), "the last one holds a moment after its word")
+    }
+
+    @Test func sentencesAndPausesEndACaption() {
+        let sentence = words([("Hi.", 0, 0.2), ("there", 0.25, 0.45), ("friend", 0.5, 0.7)])
+        #expect(texts(CaptionPlanner.captions(words: sentence, deleted: [], map: whole)) == ["Hi.", "there friend"])
+        let arabic = words([("مرحبا؟", 0, 0.3), ("نعم", 0.35, 0.6)])
+        #expect(texts(CaptionPlanner.captions(words: arabic, deleted: [], map: whole)) == ["مرحبا؟", "نعم"])
+
+        let paused = words([("a", 0, 0.2), ("b", 0.7, 0.9)])
+        let captions = CaptionPlanner.captions(words: paused, deleted: [], map: whole)
+        #expect(texts(captions) == ["a", "b"])
+        #expect(isClose(captions[0].end, 0.3))
+    }
+
+    @Test func aCutEndsACaptionAndDeletedWordsAreLeftOut() {
+        let all = words([("a", 0, 0.2), ("b", 0.25, 0.45), ("gone", 0.5, 0.9), ("c", 0.95, 1.15)])
+        let deleted: Set<String> = [all[2].id]
+        let map = EditMap(skips: [CMTimeRange(start: CMTime(seconds: 0.47, preferredTimescale: 48_000), end: CMTime(seconds: 0.93, preferredTimescale: 48_000))], duration: 2)
+        let captions = CaptionPlanner.captions(words: all, deleted: deleted, map: map)
+        #expect(texts(captions) == ["a b", "c"])
+        #expect(isClose(captions[1].start, 0.95 - 0.46, tolerance: 0.001), "timed in the edit")
+    }
+
+    @Test func longCaptionsAreSplit() {
+        let all = words([("one", 0, 0.8), ("two", 0.85, 1.6), ("three", 1.65, 2)])
+        #expect(texts(CaptionPlanner.captions(words: all, deleted: [], map: whole)) == ["one", "two three"])
+    }
+}
+
+struct AppSettingsTests {
+
+    @Test func darkIsTheDefaultAppearance() {
+        #expect(AppAppearance(storedValue: nil) == .dark)
+        #expect(AppAppearance(storedValue: "sepia") == .dark)
+        #expect(AppAppearance(storedValue: "light") == .light)
+        #expect(AppAppearance(storedValue: "system").appearanceName == nil)
+    }
+
+    @Test func captionTitleIsBasicUntilOneIsPicked() throws {
+        let defaults = try #require(UserDefaults(suiteName: "HTEditTests-\(UUID().uuidString)"))
+        #expect(ExportSettings.captionTitle(defaults) == .basic)
+        #expect(ExportSettings.includesCaptions(defaults))
+        let picked = FCPXMLTitle(uid: "~/Titles.localized/Mine/Big/Big.moti", name: "Big")
+        ExportSettings.setCaptionTitle(picked, defaults)
+        #expect(ExportSettings.captionTitle(defaults) == picked)
+        ExportSettings.setCaptionTitle(nil, defaults)
+        #expect(ExportSettings.captionTitle(defaults) == .basic)
     }
 }

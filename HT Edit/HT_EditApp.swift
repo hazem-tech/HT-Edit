@@ -27,6 +27,11 @@ struct HT_EditApp: App {
             // View ▸ Show Sidebar (⌃⌘S) for the clip sidebar, hidden at launch.
             SidebarCommands()
             CheckForUpdatesCommand(updater: updater)
+            ProjectCommands()
+        }
+
+        Settings {
+            SettingsView()
         }
     }
 }
@@ -45,6 +50,8 @@ private struct RootView: View {
             }
         }
         .frame(minWidth: 900, minHeight: 600)
+        // Dark unless the user picked Light or System in Settings.
+        .onAppear { AppAppearance.applyStored() }
         .task {
             await WarmUp.run()
             withAnimation(.easeOut(duration: 0.2)) { isReady = true }

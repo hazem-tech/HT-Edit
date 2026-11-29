@@ -65,7 +65,8 @@ nonisolated enum EditorKeyCommand: Equatable, Sendable {
 ///   clips while the clip list has focus).
 ///
 /// A local event monitor sees key presses before any view, so focused
-/// controls can't swallow them.
+/// controls can't swallow them. A second one lets Shift- and Command-clicks
+/// on transcript words through on the first click (see `WordClickArea`).
 struct EditorKeyMonitor: NSViewRepresentable {
     let model: EditorViewModel
 
@@ -92,6 +93,7 @@ struct EditorKeyMonitor: NSViewRepresentable {
         var model: EditorViewModel
         weak var view: NSView?
         private var monitor: Any?
+        private var mouseMonitor: Any?
 
         init(model: EditorViewModel) {
             self.model = model
@@ -103,11 +105,18 @@ struct EditorKeyMonitor: NSViewRepresentable {
                 guard let self, self.handle(event) else { return event }
                 return nil
             }
+            // Shift- and Command-clicks on transcript words, before the table takes them.
+            mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
+                guard let window = self?.view?.window, event.window === window else { return event }
+                return WordClickArea.rewrite(event)
+            }
         }
 
         func uninstall() {
             if let monitor { NSEvent.removeMonitor(monitor) }
+            if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
             monitor = nil
+            mouseMonitor = nil
         }
 
         /// Runs the event's command; `true` when it was used up.

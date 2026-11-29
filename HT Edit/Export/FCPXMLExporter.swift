@@ -2,9 +2,10 @@
 //  FCPXMLExporter.swift
 //  HT Edit
 //
-//  Writes the edit as Final Cut Pro XML (FCPXML 1.10): one project whose
-//  spine holds a clip for each kept piece, referencing the original files.
-//  Final Cut Pro, DaVinci Resolve and others import it. Nothing is rendered.
+//  Writes the edit as Final Cut Pro XML (FCPXML 1.13): one project whose
+//  spine holds a clip for each kept piece, referencing the original files,
+//  with a disabled Adjustment Clip over the whole edit and the captions as
+//  titles above it. Final Cut Pro 11 and later import it. Nothing is rendered.
 //
 
 import AVFoundation
@@ -36,9 +37,45 @@ nonisolated struct FCPXMLClip: Equatable, Sendable {
     var pieces: [KeptPiece]
 }
 
+/// The title the captions are written with: Final Cut's Basic Title, or a
+/// Motion title template the user picked.
+nonisolated struct FCPXMLTitle: Equatable, Sendable {
+    /// How FCPXML names the template: `.../` for Final Cut's own, `~/` for one in Motion Templates.
+    var uid: String
+    var name: String
+
+    static let basic = FCPXMLTitle(
+        uid: ".../Titles.localized/Bumper:Opener.localized/Basic Title.localized/Basic Title.moti",
+        name: "Basic Title"
+    )
+
+    var isBasic: Bool { uid == Self.basic.uid }
+
+    /// The title for a `.moti` template file, or `nil` if it isn't one
+    /// Final Cut can find: it has to be in the user's Motion Templates, or
+    /// among the titles inside an app.
+    static func template(at url: URL) -> FCPXMLTitle? {
+        guard url.pathExtension.lowercased() == "moti" else { return nil }
+        let components = url.standardizedFileURL.pathComponents
+        let name = url.deletingPathExtension().lastPathComponent
+        if let index = components.lastIndex(where: { $0 == "Motion Templates.localized" || $0 == "Motion Templates" }), index + 1 < components.count {
+            return FCPXMLTitle(uid: "~/" + components[(index + 1)...].joined(separator: "/"), name: name)
+        }
+        if let index = components.lastIndex(where: { $0 == "Titles.localized" }) {
+            return FCPXMLTitle(uid: ".../" + components[index...].joined(separator: "/"), name: name)
+        }
+        return nil
+    }
+}
+
 nonisolated enum FCPXMLExporter {
 
-    static let version = "1.10"
+    static let version = "1.13"
+    /// Final Cut's own Adjustment Clip, as Final Cut 11 writes it.
+    static let adjustmentEffectUID = "FFAdjustmentEffect"
+    static let adjustmentEffectName = "Adjustment Clip"
+    /// Where generators and titles start in their own time, as Final Cut writes them.
+    static let generatorStart = CMTime(value: 3600, timescale: 1)
     /// Used when no clip has video.
     static let defaultFrameDuration = CMTime(value: 1, timescale: 30)
     static let defaultSize = CGSize(width: 1920, height: 1080)
@@ -47,7 +84,19 @@ nonisolated enum FCPXMLExporter {
 
     /// The FCPXML document for `clips` (in timeline order). Every time is
     /// snapped to the sequence's frames; pieces shorter than a frame are left out.
-    static func document(projectName: String, clips: [FCPXMLClip]) -> String {
+    ///
+    /// - Parameters:
+    ///   - captions: in edited seconds; each is a `title` on lane 2, connected
+    ///     to the clip it starts in.
+    ///   - adjustmentClip: adds a disabled Adjustment Clip on lane 1 over the
+    ///     whole edit, connected to the first clip.
+    static func document(
+        projectName: String,
+        clips: [FCPXMLClip],
+        captions: [Caption] = [],
+        title: FCPXMLTitle = .basic,
+        adjustmentClip: Bool = true
+    ) -> String {
         let firstVideo = clips.first { $0.media.frameDuration != nil && $0.media.videoSize != nil }?.media
         let sequenceFrame = firstVideo?.frameDuration ?? defaultFrameDuration
         let sequenceSize = firstVideo?.videoSize ?? defaultSize
@@ -102,48 +151,135 @@ nonisolated enum FCPXMLExporter {
                 + "</asset>")
         }
 
-        // The spine: one asset clip per kept piece, back to back.
-        var spine: [String] = []
+        // Where each kept piece goes: back to back on the spine.
+        struct Placement {
+            var clip: FCPXMLClip
+            var ref: String
+            var startFrames: Int64
+            var endFrames: Int64
+            var offsetFrames: Int64
+            var markers: [Double]
+            var lengthFrames: Int64 { endFrames - startFrames }
+        }
+        var placements: [Placement] = []
         var offsetFrames: Int64 = 0
-        var markerCount = 0
         for clip in clips {
             guard let ref = assetIDs[clip.media.url] else { continue }
             for piece in clip.pieces {
                 let startFrames = frames(piece.range.lowerBound, of: sequenceFrame)
                 let endFrames = frames(piece.range.upperBound, of: sequenceFrame)
-                let lengthFrames = endFrames - startFrames
-                guard lengthFrames > 0 else { continue }
-                let start = CMTimeAdd(clip.media.timecodeStart, time(frames: startFrames, of: sequenceFrame))
-                var attributes = [
-                    ("ref", ref),
-                    ("offset", timeString(time(frames: offsetFrames, of: sequenceFrame))),
-                    ("name", clip.media.name),
-                    ("start", timeString(start)),
-                    ("duration", timeString(time(frames: lengthFrames, of: sequenceFrame))),
-                ]
-                if let format = assetFormats[clip.media.url] { attributes.append(("format", format)) }
-                attributes.append(("tcFormat", "NDF"))
+                guard endFrames > startFrames else { continue }
+                placements.append(Placement(clip: clip, ref: ref, startFrames: startFrames, endFrames: endFrames, offsetFrames: offsetFrames, markers: piece.markers))
+                offsetFrames += endFrames - startFrames
+            }
+        }
+        let totalFrames = offsetFrames
 
-                var markers: [String] = []
-                for seconds in piece.markers {
-                    let markerFrames = frames(seconds, of: sequenceFrame)
-                    guard markerFrames >= startFrames, markerFrames < endFrames else { continue }
-                    markerCount += 1
-                    let markerStart = CMTimeAdd(clip.media.timecodeStart, time(frames: markerFrames, of: sequenceFrame))
-                    markers.append("    <marker start=\"\(timeString(markerStart))\" duration=\"\(timeString(sequenceFrame))\" value=\"Marker \(markerCount)\"/>")
+        // Effects for what's connected above the clips.
+        var adjustmentID: String?
+        if adjustmentClip, !placements.isEmpty {
+            let id = "r\(nextID)"
+            nextID += 1
+            adjustmentID = id
+            resources.append(#"<effect id="\#(id)" name="\#(escape(adjustmentEffectName))" uid="\#(escape(adjustmentEffectUID))"/>"#)
+        }
+        // Captions on frames, in order; those under a frame are left out.
+        let captionFrames = captions
+            .map { (start: frames($0.start, of: sequenceFrame), end: frames($0.end, of: sequenceFrame), text: $0.text) }
+            .filter { $0.end > $0.start && $0.start < totalFrames && !$0.text.isEmpty }
+            .sorted { $0.start < $1.start }
+        var titleID: String?
+        if !captionFrames.isEmpty, !placements.isEmpty {
+            let id = "r\(nextID)"
+            nextID += 1
+            titleID = id
+            resources.append(#"<effect id="\#(id)" name="\#(escape(title.name))" uid="\#(escape(title.uid))"/>"#)
+        }
+
+        // The spine: one asset clip per kept piece, with what's connected to it.
+        var spine: [String] = []
+        var markerCount = 0
+        var captionIndex = 0
+        var styleCount = 0
+        for (index, placement) in placements.enumerated() {
+            let clip = placement.clip
+            let start = CMTimeAdd(clip.media.timecodeStart, time(frames: placement.startFrames, of: sequenceFrame))
+            /// A sequence time in this clip's own time: connected clips are placed that way.
+            func local(_ sequenceFrames: Int64) -> CMTime {
+                CMTimeAdd(start, time(frames: sequenceFrames - placement.offsetFrames, of: sequenceFrame))
+            }
+            var attributes = [
+                ("ref", placement.ref),
+                ("offset", timeString(time(frames: placement.offsetFrames, of: sequenceFrame))),
+                ("name", clip.media.name),
+                ("start", timeString(start)),
+                ("duration", timeString(time(frames: placement.lengthFrames, of: sequenceFrame))),
+            ]
+            if let format = assetFormats[clip.media.url] { attributes.append(("format", format)) }
+            attributes.append(("tcFormat", "NDF"))
+
+            var children: [String] = []
+            if index == 0, let adjustmentID {
+                let adjustment = [
+                    ("ref", adjustmentID),
+                    ("lane", "1"),
+                    ("offset", timeString(local(0))),
+                    ("name", adjustmentEffectName),
+                    ("start", timeString(generatorStart)),
+                    ("duration", timeString(time(frames: totalFrames, of: sequenceFrame))),
+                    ("role", "adjustments"),
+                    ("enabled", "0"),
+                ]
+                children.append("<video \(attributeString(adjustment))/>")
+            }
+            if let titleID {
+                let pieceEnd = placement.offsetFrames + placement.lengthFrames
+                let isLast = index == placements.count - 1
+                while captionIndex < captionFrames.count, captionFrames[captionIndex].start < pieceEnd || isLast {
+                    let caption = captionFrames[captionIndex]
+                    captionIndex += 1
+                    styleCount += 1
+                    let styleID = "ts\(styleCount)"
+                    let titleAttributes = [
+                        ("ref", titleID),
+                        ("lane", "2"),
+                        ("offset", timeString(local(caption.start))),
+                        ("name", caption.text),
+                        ("start", timeString(generatorStart)),
+                        ("duration", timeString(time(frames: caption.end - caption.start, of: sequenceFrame))),
+                    ]
+                    let style = title.isBasic
+                        ? #"<text-style font="Helvetica Neue" fontSize="60" fontFace="Bold" fontColor="1 1 1 1" alignment="center"/>"#
+                        : "<text-style/>"
+                    children.append([
+                        "<title \(attributeString(titleAttributes))>",
+                        "    <text>",
+                        "        <text-style ref=\"\(styleID)\">\(escape(caption.text))</text-style>",
+                        "    </text>",
+                        "    <text-style-def id=\"\(styleID)\">",
+                        "        \(style)",
+                        "    </text-style-def>",
+                        "</title>",
+                    ].joined(separator: "\n"))
                 }
-                if markers.isEmpty {
-                    spine.append("<asset-clip \(attributeString(attributes))/>")
-                } else {
-                    spine.append("<asset-clip \(attributeString(attributes))>\n" + markers.joined(separator: "\n") + "\n</asset-clip>")
-                }
-                offsetFrames += lengthFrames
+            }
+            for seconds in placement.markers {
+                let markerFrames = frames(seconds, of: sequenceFrame)
+                guard markerFrames >= placement.startFrames, markerFrames < placement.endFrames else { continue }
+                markerCount += 1
+                let markerStart = CMTimeAdd(clip.media.timecodeStart, time(frames: markerFrames, of: sequenceFrame))
+                children.append("<marker start=\"\(timeString(markerStart))\" duration=\"\(timeString(sequenceFrame))\" value=\"Marker \(markerCount)\"/>")
+            }
+            if children.isEmpty {
+                spine.append("<asset-clip \(attributeString(attributes))/>")
+            } else {
+                spine.append("<asset-clip \(attributeString(attributes))>\n" + children.map { indent($0, by: 1) }.joined(separator: "\n") + "\n</asset-clip>")
             }
         }
 
         let sequenceAttributes = [
             ("format", sequenceFormat),
-            ("duration", timeString(time(frames: offsetFrames, of: sequenceFrame))),
+            ("duration", timeString(time(frames: totalFrames, of: sequenceFrame))),
             ("tcStart", "0s"),
             ("tcFormat", "NDF"),
             ("audioLayout", "stereo"),
@@ -327,13 +463,18 @@ nonisolated enum FCPXMLExporter {
     }
 
     /// Loads each clip's media and writes the document.
-    static func document(projectName: String, sources: [(url: URL, name: String, duration: Double, pieces: [KeptPiece])]) async throws -> String {
+    static func document(
+        projectName: String,
+        sources: [(url: URL, name: String, duration: Double, pieces: [KeptPiece])],
+        captions: [Caption] = [],
+        title: FCPXMLTitle = .basic
+    ) async throws -> String {
         var clips: [FCPXMLClip] = []
         for source in sources {
             let loaded = try await media(url: source.url, name: source.name, duration: source.duration)
             clips.append(FCPXMLClip(media: loaded, pieces: source.pieces))
         }
-        return document(projectName: projectName, clips: clips)
+        return document(projectName: projectName, clips: clips, captions: captions, title: title)
     }
 }
 

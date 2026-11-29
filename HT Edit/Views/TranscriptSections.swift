@@ -15,9 +15,8 @@ import SwiftUI
 ///
 /// Every word can be selected and deleted: playback then skips it, cut at the
 /// quietest point of the pauses around it. Click a word to select it (and
-/// jump there), Shift-click to extend, Command-click to add or remove one, or
-/// click a line's empty space to select the whole line. ⌫ cuts the
-/// selection, or restores it if it's all cut already.
+/// jump there), Shift-click to extend, Command-click to add or remove one.
+/// ⌫ cuts the selection, or restores it if it's all cut already.
 struct TranscriptSections: View {
     @Bindable var model: EditorViewModel
 
@@ -154,7 +153,7 @@ struct TranscriptSections: View {
             .help(allDeleted ? "Put the selected words back (⌫)" : "Cut the selected words: playback skips them (⌫)")
             .accessibilityIdentifier("deleteWordsButton")
 
-            Text(selected.isEmpty ? "Click words, or a line's empty space, to select." : "\(selected.count) word\(selected.count == 1 ? "" : "s") selected")
+            Text(selected.isEmpty ? "Click a word; Shift-click to select a range." : "\(selected.count) word\(selected.count == 1 ? "" : "s") selected")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -293,36 +292,18 @@ private struct TranscriptRow: View, Equatable {
             line
                 .multilineTextAlignment(rightToLeft ? .trailing : .leading)
                 .frame(maxWidth: .infinity, alignment: rightToLeft ? .trailing : .leading)
-                // The line's empty space selects the whole line; a word
-                // click selects that word (and wins, see `lineClicked`).
-                .contentShape(.rect)
-                .simultaneousGesture(TapGesture().onEnded { lineClicked() })
+                // Shift- and Command-clicks reach the words on the first click.
+                .background { WordClickArea() }
                 .tint(.primary)
                 .environment(\.openURL, OpenURLAction { [model] url in
                     guard url.scheme == Self.scheme, let word = Int(url.host() ?? url.path()) else { return .systemAction }
-                    model.lastWordClick = .now
-                    let modifiers = NSEvent.modifierFlags
+                    let modifiers = WordClickArea.takeModifiers()
                     model.selectWord(at: word, extending: modifiers.contains(.shift), toggling: modifiers.contains(.command))
                     return .handled
                 })
         }
         .modifier(HighlightHover(reasons: tooltip))
     }
-
-    /// A click anywhere on the line. Both it and a word's link see a click on
-    /// a word, in either order, so wait a moment: if no word was clicked, the
-    /// click was on empty space and selects the whole line.
-    private func lineClicked() {
-        let clickedAt = ContinuousClock.now
-        let segmentID = state.segment.id
-        Task { [model] in
-            try? await Task.sleep(for: Self.wordClickWindow)
-            if let word = model.lastWordClick, word > clickedAt - Self.wordClickWindow * 2 { return }
-            model.selectWords(inSegment: segmentID)
-        }
-    }
-
-    private static let wordClickWindow: Duration = .milliseconds(80)
 
     /// Why the line's words are highlighted: one “passage”: reason per run of
     /// highlighted words, or `nil` when nothing is.

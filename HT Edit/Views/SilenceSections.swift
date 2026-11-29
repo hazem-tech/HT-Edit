@@ -50,7 +50,7 @@ struct SilenceSections: View {
 
             Section("Speech") {
                 Toggle("Cut parts without speech", isOn: $model.cutsNonSpeech)
-                    .help("Once a clip's transcript is complete, playback skips everything that isn't speech: pauses between words, and noises.")
+                    .help("Once a clip's transcript is complete, playback skips the quiet pauses before, between and after words. Anything loud in a pause is kept, in case it's speech the transcript missed.")
                     .accessibilityIdentifier("cutNonSpeechToggle")
             }
         }

@@ -198,6 +198,22 @@ final class TranscriptionController {
         if wasRunning { phase = .cancelled }
     }
 
+    /// Puts back finished transcripts saved with a project, so its clips
+    /// aren't transcribed again. Clips already transcribing are left alone.
+    func restore(_ saved: [UUID: [TranscriptSegment]]) {
+        guard !saved.isEmpty else { return }
+        for (id, segments) in saved where !runningClipIDs.contains(id) {
+            transcripts[id] = segments
+            completedClipIDs.insert(id)
+        }
+        onTranscriptsChange?()
+    }
+
+    /// Finished transcripts, for saving with a project.
+    var completedTranscripts: [UUID: [TranscriptSegment]] {
+        transcripts.filter { completedClipIDs.contains($0.key) }
+    }
+
     /// Forgets removed clips. Their chunks still in flight are ignored when they come back.
     func remove(_ ids: Set<UUID>) {
         for id in ids {

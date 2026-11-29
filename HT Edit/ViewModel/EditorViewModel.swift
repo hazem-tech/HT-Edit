@@ -96,14 +96,17 @@ final class EditorViewModel {
     var errorMessage: String?
     /// The clip list has keyboard focus: Delete removes clips there, not words.
     @ObservationIgnored var isClipListFocused = false
-    /// When a transcript word was last clicked: a click on a line's empty
-    /// space selects the line, unless it was really on a word.
-    @ObservationIgnored var lastWordClick: ContinuousClock.Instant?
+    /// Projects saved earlier, most recent first (File ▸ Open Recent).
+    private(set) var recentProjects: [RecentProject] = []
+    /// The project being edited: autosaved under this id.
+    @ObservationIgnored private(set) var projectID = UUID()
 
     /// Full shows removed parts dimmed; Clean leaves them out.
     var layout = EditorLayout.full {
         didSet {
-            guard layout != oldValue, layout == .clean else { return }
+            guard layout != oldValue else { return }
+            scheduleAutosave()
+            guard layout == .clean else { return }
             // Cut words are hidden now: they can't stay selected.
             if !selectedWordIDs.isDisjoint(with: deletedWordIDs) { selectedWordIDs.subtract(deletedWordIDs) }
         }
@@ -201,6 +204,12 @@ final class EditorViewModel {
     @ObservationIgnored private var isSkipping = false
     @ObservationIgnored private var lastLevelsPublish = ContinuousClock.now
     @ObservationIgnored private var pendingLevelsPublish: Task<Void, Never>?
+    /// Where the project is autosaved; `nil` doesn't save (tests).
+    @ObservationIgnored private let projectStore: ProjectStore?
+    @ObservationIgnored private var autosaveTask: Task<Void, Never>?
+    @ObservationIgnored private var didRestoreLastProject = false
+    /// Edits are saved this long after the last change, once the video isn't playing.
+    static let autosaveDelay: Duration = .seconds(2)
 
     /// Boundary callbacks can fire a hair before the silence start; probing slightly
     /// ahead makes sure they still trigger the skip.
@@ -211,11 +220,13 @@ final class EditorViewModel {
     init(
         analyzer: AudioLevelAnalyzer = AudioLevelAnalyzer(),
         transcription: TranscriptionController = .live(),
-        review: TranscriptReview = .live()
+        review: TranscriptReview = .live(),
+        projectStore: ProjectStore? = nil
     ) {
         self.analyzer = analyzer
         self.transcription = transcription
         self.review = review
+        self.projectStore = projectStore
         self.player = AVPlayer()
         configurePlayer()
         connectTranscription()
@@ -226,11 +237,13 @@ final class EditorViewModel {
         analyzedClips: [(clip: Clip, levels: AudioLevels)],
         settings: SilenceSettings = .default,
         transcription: TranscriptionController = TranscriptionController(engine: AgyEngine(), cache: nil, defaults: nil),
-        review: TranscriptReview = TranscriptReview(engine: AgyEngine())
+        review: TranscriptReview = TranscriptReview(engine: AgyEngine()),
+        projectStore: ProjectStore? = nil
     ) {
         self.analyzer = AudioLevelAnalyzer(cache: nil)
         self.transcription = transcription
         self.review = review
+        self.projectStore = projectStore
         self.player = AVPlayer()
         self.clips = analyzedClips.map { entry in
             var clip = entry.clip
@@ -251,14 +264,19 @@ final class EditorViewModel {
     /// Appends media files to the end of the timeline.
     func add(urls: [URL]) {
         for url in urls {
-            if url.startAccessingSecurityScopedResource() {
-                securityScopedURLs.append(url)
-            }
-            let clip = Clip(url: url)
-            clips.append(clip)
-            Log.importing.notice("Import \(url.lastPathComponent, privacy: .public)")
-            load(clipID: clip.id, url: url)
+            add(url: url, id: UUID())
         }
+    }
+
+    /// Appends one media file as the clip `id` (a restored project keeps its clips' ids).
+    private func add(url: URL, id: UUID) {
+        if url.startAccessingSecurityScopedResource() {
+            securityScopedURLs.append(url)
+        }
+        let clip = Clip(id: id, url: url)
+        clips.append(clip)
+        Log.importing.notice("Import \(url.lastPathComponent, privacy: .public)")
+        load(clipID: clip.id, url: url)
     }
 
     /// Reorders clips (drag in the sidebar). Timeline, silences and playback follow.
@@ -412,16 +430,6 @@ final class EditorViewModel {
         }
     }
 
-    /// Selects every word of the line `segmentID` (a click on the line's empty
-    /// space), so ⌫ cuts the whole line. Doesn't move the playhead.
-    func selectWords(inSegment segmentID: String) {
-        guard let segment = timelineTranscript.first(where: { $0.id == segmentID }), !segment.words.isEmpty else { return }
-        let ids = visibleIDs(segment.words[...])
-        guard !ids.isEmpty else { return }
-        selectedWordIDs = ids
-        selectionAnchor = timelineWords.firstIndex { ids.contains($0.id) }
-    }
-
     /// Selects every word the transcript review highlighted, so ⌫ cuts them all.
     func selectHighlightedWords() {
         let highlighted = review.reasons
@@ -465,11 +473,150 @@ final class EditorViewModel {
         recomputeSkips()
     }
 
+    // MARK: Project
+
+    /// What's saved for the project now.
+    var projectFile: ProjectFile {
+        let ids = Set(clips.map(\.id))
+        return ProjectFile(
+            id: projectID,
+            name: projectName,
+            savedAt: .now,
+            clips: clips.map { ProjectFile.SavedClip(id: $0.id, url: $0.url) },
+            deletedWordIDs: deletedWordIDs.sorted(),
+            markers: markers.filter { ids.contains($0.clipID) },
+            settings: settings,
+            cutsNonSpeech: cutsNonSpeech,
+            layout: layout.rawValue,
+            transcripts: Dictionary(uniqueKeysWithValues: transcription.completedTranscripts
+                .filter { ids.contains($0.key) }
+                .map { ($0.key.uuidString, $0.value) })
+        )
+    }
+
+    /// The project's name: its first clip's, without the extension.
+    var projectName: String {
+        guard let first = clips.first else { return "Untitled" }
+        let base = first.url.deletingPathExtension().lastPathComponent
+        return base.isEmpty ? first.name : base
+    }
+
+    /// Saves the project `autosaveDelay` after the last change, once the
+    /// video isn't playing: while it plays, the save waits until it has been
+    /// paused that long.
+    private func scheduleAutosave() {
+        guard projectStore != nil else { return }
+        autosaveTask?.cancel()
+        autosaveTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.autosaveDelay)
+            while let self, !Task.isCancelled, self.isPlaying {
+                try? await Task.sleep(for: .milliseconds(500))
+                if !self.isPlaying { try? await Task.sleep(for: Self.autosaveDelay) }
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.saveProject()
+        }
+    }
+
+    /// Saves the project now (in the background), or forgets it once it has no clips.
+    func saveProject() {
+        guard let projectStore else { return }
+        autosaveTask?.cancel()
+        autosaveTask = nil
+        if clips.isEmpty {
+            projectStore.remove(projectID)
+            recentProjects.removeAll { $0.id == projectID }
+            return
+        }
+        let file = projectFile
+        projectStore.save(file)
+        recentProjects.removeAll { $0.id == file.id }
+        recentProjects.insert(RecentProject(id: file.id, name: file.name, savedAt: file.savedAt), at: 0)
+    }
+
+    /// Saves before returning: the app is quitting.
+    func saveProjectNow() {
+        guard let projectStore, !clips.isEmpty else { return }
+        autosaveTask?.cancel()
+        autosaveTask = nil
+        projectStore.saveNow(projectFile)
+    }
+
+    /// Opens the project saved last, if there is one (at launch).
+    func restoreLastProject() {
+        guard let projectStore, !didRestoreLastProject else { return }
+        didRestoreLastProject = true
+        recentProjects = projectStore.recentProjects()
+        guard clips.isEmpty, let project = projectStore.mostRecent() else { return }
+        restore(project)
+    }
+
+    /// Opens the saved project `id`, saving the current one first.
+    func openProject(_ id: UUID) {
+        guard let projectStore, id != projectID || clips.isEmpty, let project = projectStore.load(id) else { return }
+        saveProject()
+        closeProject()
+        restore(project)
+    }
+
+    /// Saves the current project and starts an empty one.
+    func newProject() {
+        saveProject()
+        closeProject()
+        projectID = UUID()
+    }
+
+    private func closeProject() {
+        removeClips(Set(clips.map(\.id)))
+        deletedWordIDs = []
+        selectedWordIDs = []
+        markers = []
+        review.clear()
+        autosaveTask?.cancel()
+        autosaveTask = nil
+    }
+
+    /// Puts `project` back as it was saved: clips (with their ids, so cut
+    /// words still match), edits, settings and transcripts. Files that are
+    /// gone are left out.
+    func restore(_ project: ProjectFile) {
+        guard clips.isEmpty else { return }
+        projectID = project.id
+        let present = project.clips.filter { FileManager.default.fileExists(atPath: $0.url.path(percentEncoded: false)) }
+        let missing = project.clips.count - present.count
+        let ids = Set(present.map(\.id))
+
+        var transcripts: [UUID: [TranscriptSegment]] = [:]
+        for (key, segments) in project.transcripts {
+            if let id = UUID(uuidString: key), ids.contains(id) { transcripts[id] = segments }
+        }
+        transcription.restore(transcripts)
+        settings = project.settings
+        cutsNonSpeech = project.cutsNonSpeech
+        layout = EditorLayout(rawValue: project.layout) ?? .full
+        deletedWordIDs = Set(project.deletedWordIDs)
+        markers = project.markers.filter { ids.contains($0.clipID) }
+        recomputeMarkerTimes()
+        for clip in present {
+            add(url: clip.url, id: clip.id)
+        }
+        if missing > 0 {
+            errorMessage = missing == 1
+                ? "One clip of “\(project.name)” couldn't be found, so it was left out."
+                : "\(missing) clips of “\(project.name)” couldn't be found, so they were left out."
+        }
+        Log.importing.notice("Restored project with \(present.count) clip(s)")
+    }
+
     // MARK: Export
 
     /// The edit as Final Cut Pro XML: every placed clip, with the pieces of it
-    /// that are kept (and its markers), referencing the original files.
-    func makeFCPXML() async throws -> String {
+    /// that are kept (and its markers), referencing the original files; a
+    /// disabled Adjustment Clip over it all, and the kept words as captions.
+    func makeFCPXML(
+        includesCaptions: Bool = ExportSettings.includesCaptions(),
+        title: FCPXMLTitle = ExportSettings.captionTitle()
+    ) async throws -> String {
         let placed = placedClips
         let pieces = EditDecisions.keptPieces(
             clipDurations: placed.map(\.duration.seconds),
@@ -479,7 +626,13 @@ final class EditorViewModel {
         let sources = zip(placed, pieces).map { clip, pieces in
             (url: clip.url, name: clip.name, duration: clip.duration.seconds, pieces: pieces)
         }
-        return try await FCPXMLExporter.document(projectName: exportName, sources: sources)
+        let captions = includesCaptions ? self.captions : []
+        return try await FCPXMLExporter.document(projectName: exportName, sources: sources, captions: captions, title: title)
+    }
+
+    /// The kept words as captions, in the edit's time.
+    var captions: [Caption] {
+        CaptionPlanner.captions(words: timelineWords, deleted: deletedWordIDs, map: editMap)
     }
 
     /// The exported project's name: the first clip's, without its extension.
@@ -496,6 +649,8 @@ final class EditorViewModel {
         endPreview()
         if isPlaying {
             player.pause()
+            // Saved once the video has been paused a moment.
+            scheduleAutosave()
         } else {
             if timelineDuration > .zero, player.currentTime() >= timelineDuration {
                 seek(to: .zero)
@@ -553,6 +708,7 @@ final class EditorViewModel {
         guard !markers.contains(where: { $0.clipID == clip.id && abs($0.clipTime - clipTime) < frame }) else { return }
         markers.append(Marker(clipID: clip.id, clipTime: clipTime))
         recomputeMarkerTimes()
+        scheduleAutosave()
     }
 
     func seek(to time: CMTime) {
@@ -726,7 +882,7 @@ final class EditorViewModel {
         if cutsNonSpeech {
             let complete = transcription.completedClipIDs
             for clip in placed where complete.contains(clip.id) {
-                for gap in NonSpeechPlanner.ranges(words: wordsByClip[clip.id] ?? [], clipDuration: clip.duration.seconds) {
+                for gap in NonSpeechPlanner.ranges(words: wordsByClip[clip.id] ?? [], clipDuration: clip.duration.seconds, levels: levelsStore[clip.id]) {
                     if let range = onTimeline(clip.id, gap.lowerBound, gap.upperBound) { noSpeech.append(range) }
                 }
             }
@@ -740,6 +896,7 @@ final class EditorViewModel {
         let map = EditMap(skips: skipRanges, duration: timelineDuration.seconds)
         if map != editMap { editMap = map }
         installBoundaryObserver()
+        scheduleAutosave()
     }
 
     /// Reads the samples around cuts not refined yet and moves them to the

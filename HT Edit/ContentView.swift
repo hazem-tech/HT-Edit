@@ -5,6 +5,7 @@
 //  Created by Hazem on 10/31/26.
 //
 
+import AppKit
 import CoreMedia
 import SwiftUI
 import UniformTypeIdentifiers
@@ -20,7 +21,7 @@ struct ContentView: View {
     /// The clip sidebar starts hidden; the sidebar button or ⌃⌘S shows it.
     @State private var columnVisibility = NavigationSplitViewVisibility.detailOnly
 
-    init(model: EditorViewModel = EditorViewModel()) {
+    init(model: EditorViewModel = EditorViewModel(projectStore: ProjectStore.isEnabledForThisProcess ? .shared : nil)) {
         _model = State(initialValue: model)
     }
 
@@ -81,6 +82,13 @@ struct ContentView: View {
         }
         // Space, M and ⌫ work whatever has focus, except while typing.
         .background { EditorKeyMonitor(model: model) }
+        // File ▸ New Project and Open Recent act on this window's project.
+        .focusedSceneValue(\.editorModel, model)
+        // The last project reopens with its edits; edits are saved as they're made.
+        .task { model.restoreLastProject() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            model.saveProjectNow()
+        }
         #if DEBUG
         .task { await UITestSupport.importFixtureIfRequested(into: model) }
         #endif
