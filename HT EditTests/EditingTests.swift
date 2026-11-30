@@ -477,8 +477,10 @@ struct AutomaticTranscriptionTests {
         // Speech 0.5–1.5 s (estimated): too little before it to cut. The tone
         // at 2–3 s has no words, so it goes with the pause after the words
         // (from about 1.9 s: an estimated word keeps a 0.4 s margin).
+        // Cuts wait for the audio analysis, which may finish after the transcript.
+        #expect(await waitUntil(timeout: .seconds(20)) { !model.nonSpeechRanges.isEmpty })
         let ranges = model.nonSpeechRanges.map { ($0.start.seconds, $0.end.seconds) }
-        #expect(ranges.count == 1)
+        #expect(ranges.count == 1, "cut \(ranges)")
         #expect(ranges.first.map { (1.65...1.96).contains($0.0) && abs($0.1 - 3) < 0.02 } == true, "cut \(ranges)")
     }
 }
