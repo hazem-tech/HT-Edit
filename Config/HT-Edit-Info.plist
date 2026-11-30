@@ -7,7 +7,7 @@
 	<key>SUFeedURL</key>
 	<string>https://github.com/hazem-tech/HT-Edit/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string>+xuWyF03M+CptqLCI4wCWR6FQ/n/mFm2OAnFcj+wN3A=</string>
+	<string>sI0IKipOcPOoLKDKDqGs3SbvH/7R7qAOuMaAPc7xjcM=</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 </dict>
