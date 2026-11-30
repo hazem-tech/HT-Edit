@@ -8,7 +8,10 @@
 	<string>https://github.com/hazem-tech/HT-Edit/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>sI0IKipOcPOoLKDKDqGs3SbvH/7R7qAOuMaAPc7xjcM=</string>
+	<!-- No background checks: updates are only looked for from Settings ▸ Updates. -->
 	<key>SUEnableAutomaticChecks</key>
-	<true/>
+	<false/>
+	<key>SUAutomaticallyUpdate</key>
+	<false/>
 </dict>
 </plist>

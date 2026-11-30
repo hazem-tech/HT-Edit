@@ -31,10 +31,6 @@ struct SettingsView: View {
             Section {
                 LabeledContent("Version", value: Self.version)
                 if let updater, SoftwareUpdater.isEnabled {
-                    Toggle("Check for updates automatically", isOn: Binding(
-                        get: { updater.automaticallyChecksForUpdates },
-                        set: { updater.automaticallyChecksForUpdates = $0 }
-                    ))
                     LabeledContent("Updates") {
                         Button("Check for Updates…") { updater.checkForUpdates() }
                             .disabled(!updater.canCheckForUpdates)

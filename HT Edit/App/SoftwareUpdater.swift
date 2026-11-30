@@ -13,8 +13,8 @@ import Foundation
 import Observation
 import Sparkle
 
-/// Checks for updates in the background, and on demand from
-/// Settings ▸ Updates.
+/// Checks for updates only when asked, from Settings ▸ Updates: never in
+/// the background (`SUEnableAutomaticChecks` is off in the Info.plist).
 @Observable
 final class SoftwareUpdater {
     /// Debug builds (and every test run) never check or show update windows.
@@ -39,19 +39,6 @@ final class SoftwareUpdater {
         observation = controller.updater.publisher(for: \.canCheckForUpdates)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] value in self?.canCheckForUpdates = value }
-    }
-
-    /// Whether Sparkle looks for updates by itself, once a day.
-    var automaticallyChecksForUpdates: Bool {
-        get {
-            access(keyPath: \.automaticallyChecksForUpdates)
-            return controller.updater.automaticallyChecksForUpdates
-        }
-        set {
-            withMutation(keyPath: \.automaticallyChecksForUpdates) {
-                controller.updater.automaticallyChecksForUpdates = newValue
-            }
-        }
     }
 
     func checkForUpdates() {

@@ -28,7 +28,7 @@ Or, in Terminal:
 xattr -dr com.apple.quarantine "/Applications/HT Edit.app"
 ```
 
-That's only for the first install. After that, HT Edit updates itself: it checks for a new version in the background (and on demand with **Check for Updates…** in **HT Edit ▸ Settings ▸ Updates**), downloads it, checks it's signed with HT Edit's own key, installs it and relaunches. Updates installed this way aren't blocked by macOS.
+That's only for the first install. After that, updates come from inside the app: open **HT Edit ▸ Settings ▸ Updates** and click **Check for Updates…**. If there's a new version, HT Edit downloads it, checks it's signed with HT Edit's own key, installs it and relaunches. It never checks by itself in the background. Updates installed this way aren't blocked by macOS.
 
 ## Features
 
