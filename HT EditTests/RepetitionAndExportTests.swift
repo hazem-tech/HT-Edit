@@ -205,6 +205,7 @@ struct ExportTargetTests {
 
     @Test @MainActor func writingSavesTheProjectAndSubtitlesForResolve() async throws {
         let folder = makeTemporaryDirectory("export-write")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         // Opening the app can't be tested here; only what's written.
         let project = ExportWriter.uniqueURL(in: folder, name: "Talk", extension: "fcpxml")

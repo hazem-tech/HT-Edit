@@ -134,7 +134,7 @@ final class HT_EditUITests: XCTestCase {
     // MARK: Transcript
 
     /// With the fake transcriber (no Google sign-in needed): importing fills in
-    /// the transcript by itself, with the cheapest model. There's no Transcribe
+    /// the transcript by itself, with Gemini 3.8 Flash (Low). There's no Transcribe
     /// button and no context field, and Retry only shows after a failure. The
     /// transcript sits below the silence settings, in the same inspector.
     @MainActor
@@ -152,7 +152,7 @@ final class HT_EditUITests: XCTestCase {
         let picker = app.descendants(matching: .any).matching(identifier: "transcriptModelPicker").firstMatch
         expect(picker.waitForExistence(timeout: 5), "Model picker not found", app)
         let pickerValue = (picker.value as? String) ?? picker.label
-        expect(pickerValue.contains("(cheapest)"), "Picker should default to the cheapest model, shows \(pickerValue)", app)
+        expect(pickerValue.contains("Gemini 3.8 Flash (Low)"), "Picker should default to Gemini 3.8 Flash (Low), shows \(pickerValue)", app)
 
         expect(!app.buttons["transcribeButton"].exists, "There should be no Transcribe button", app)
         expect(!app.descendants(matching: .any).matching(identifier: "transcriptContextField").firstMatch.exists, "There should be no context field", app)

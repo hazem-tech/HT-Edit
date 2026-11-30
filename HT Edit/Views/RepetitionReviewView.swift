@@ -153,6 +153,8 @@ struct RepetitionReviewView: View {
             left.pause()
             right.pause()
         }
+        // A container, so the takes and buttons keep identifiers of their own.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("repetitionScreen")
     }
 

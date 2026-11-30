@@ -474,8 +474,11 @@ struct AutomaticTranscriptionTests {
         #expect(model.timelineTranscript.map(\.text) == ["words"])
         #expect(controller.completedClipIDs == Set(model.clips.map(\.id)))
         #expect(engine.calls.count == 1)
-        // Speech 0.5–1.5 s (estimated): too little before it to cut, and the
-        // tone at 2–3 s is kept: it may be speech the transcript missed.
-        #expect(model.nonSpeechRanges.isEmpty)
+        // Speech 0.5–1.5 s (estimated): too little before it to cut. The tone
+        // at 2–3 s has no words, so it goes with the pause after the words
+        // (from about 1.9 s: an estimated word keeps a 0.4 s margin).
+        let ranges = model.nonSpeechRanges.map { ($0.start.seconds, $0.end.seconds) }
+        #expect(ranges.count == 1)
+        #expect(ranges.first.map { (1.65...1.96).contains($0.0) && abs($0.1 - 3) < 0.02 } == true, "cut \(ranges)")
     }
 }
