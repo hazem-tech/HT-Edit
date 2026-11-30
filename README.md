@@ -148,7 +148,9 @@ Every push runs `.github/workflows/ci.yml` on GitHub's `xcode-27` runner (macOS 
 
 - **Signing:** every release is signed with the same self-signed certificate, so macOS sees one app from version to version. It needs the repository secrets `CODESIGN_P12_BASE64` and `CODESIGN_P12_PASSWORD`; without them the app is ad-hoc signed.
 - **Updates:** the app's updater ([Sparkle](https://sparkle-project.org)) reads `appcast.xml` from the latest release (`SUFeedURL` in `Config/HT-Edit-Info.plist`). The workflow signs each update's `.zip` with the secret `SPARKLE_PRIVATE_KEY`, and the app only installs updates that match the public key (`SUPublicEDKey`). Never lose or change that key: installed copies could no longer update.
-- The version (`v0.2.0` → `0.2.0`) becomes both the app's version and the build number Sparkle compares, so each release needs a higher number. To publish a version, push a new tag (use a higher number each time):
+  - **One-time setup:** run `zsh scripts/setup-sparkle-key.sh` on your Mac. It makes the key pair with Sparkle's own tool, keeps it in your login Keychain (account `ht-edit`), saves the private half as the `SPARKLE_PRIVATE_KEY` secret (with the GitHub CLI, or through the clipboard and GitHub's settings page), and prints the public half to put in `SUPublicEDKey`. Run it again any time: it reuses the key in your Keychain.
+- **Every merge to `main` is a release:** the workflow bumps the patch number of the latest tag (`v0.1.0` → `v0.1.1`) and publishes it. Changes to docs only (`docs/`, Markdown) don't release.
+- The version (`v0.2.0` → `0.2.0`) becomes both the app's version and the build number Sparkle compares, so each release needs a higher number. For a bigger jump, push a tag yourself (use a higher number each time):
 
 ```bash
 git tag v0.2.0 && git push origin v0.2.0
