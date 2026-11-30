@@ -9,6 +9,10 @@
   - search the log for ` error:` and the "----- failures -----" section.
 - UI test screenshots are uploaded as the `test-results` artifact.
 - Iterate on CI until it's green. Don't hand over unbuilt Swift.
+- Don't be wasteful with it: a run is the full build and every test (about 10 min).
+  - Batch small changes into one push rather than pushing each tweak.
+  - Pushes that only touch Markdown, `docs/` or `scripts/` don't start a run.
+  - For a trivial change (removing a control, a string), a green build is enough. Don't babysit the run or explain it at length.
 
 ## Conventions
 

@@ -1,8 +1,14 @@
 name: CI
 
 on:
+  # Changes that can't affect the build or the tests don't start a run.
   push:
+    paths-ignore: &docs
+      - '**.md'
+      - 'docs/**'
+      - 'scripts/**'
   pull_request:
+    paths-ignore: *docs
   workflow_dispatch:
 
 concurrency:
