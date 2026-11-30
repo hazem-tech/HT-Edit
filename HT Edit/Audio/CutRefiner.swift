@@ -98,12 +98,28 @@ nonisolated enum CutRefiner {
 
     /// `cut` with both points moved to the exact sample, reading the audio of
     /// `source` around them. Points without a search range are left as they are.
+    ///
+    /// Reads go through `limiter`, shared with the level analysis: reading a
+    /// sample buffer blocks its thread, and with every concurrency thread
+    /// blocked in a reader (several cuts refined at once, or a restored
+    /// project's cuts alongside its analysis) nothing else could run.
     @concurrent
-    static func refine(_ cut: WordCut, source: URL) async throws -> WordCut {
+    static func refine(_ cut: WordCut, source: URL, limiter: ReaderLimiter = .shared) async throws -> WordCut {
+        func samples(around range: ClosedRange<Double>) async throws -> (samples: [Float], sampleRate: Double, startTime: Double) {
+            await limiter.acquire()
+            do {
+                let audio = try await Self.samples(of: source, around: range)
+                await limiter.release()
+                return audio
+            } catch {
+                await limiter.release()
+                throw error
+            }
+        }
         var cut = cut
         var direction: Bool?
         if let search = cut.startSearch {
-            let audio = try await samples(of: source, around: search)
+            let audio = try await samples(around: search)
             if let point = point(
                 in: audio.samples, sampleRate: audio.sampleRate, startTime: audio.startTime,
                 search: search, preferred: cut.startPreferred ?? cut.start
@@ -113,7 +129,7 @@ nonisolated enum CutRefiner {
             }
         }
         if let search = cut.endSearch {
-            let audio = try await samples(of: source, around: search)
+            let audio = try await samples(around: search)
             if let point = point(
                 in: audio.samples, sampleRate: audio.sampleRate, startTime: audio.startTime,
                 search: search, preferred: cut.endPreferred ?? cut.end, direction: direction
