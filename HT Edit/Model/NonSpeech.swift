@@ -39,9 +39,12 @@ nonisolated enum NonSpeechPlanner {
     /// Clip-second ranges without speech, sorted and non-overlapping: before
     /// the first word, after the last, and long pauses between words, where
     /// the audio is quiet. A clip without words gets none (nothing to tell
-    /// speech from). Without levels, the word gaps are used as they are.
-    static func ranges(words: [TimelineWord], clipDuration: Double, levels: AudioLevels = .empty) -> [Range<Double>] {
+    /// speech from), and neither does one whose audio isn't analyzed yet.
+    /// `levels: nil` uses the word gaps as they are, without checking the audio.
+    static func ranges(words: [TimelineWord], clipDuration: Double, levels: AudioLevels? = nil) -> [Range<Double>] {
         guard clipDuration.isFinite, clipDuration > 0 else { return [] }
+        // Nothing to check the gaps against yet: cut nothing rather than speech.
+        if let levels, levels.windowCount == 0 || levels.windowSeconds <= 0 { return [] }
         let spoken = words
             .filter { $0.clipStart.isFinite && $0.clipEnd.isFinite }
             .sorted { $0.clipStart < $1.clipStart }
@@ -65,9 +68,8 @@ nonisolated enum NonSpeechPlanner {
         addGap(last.clipEnd + tail(last), clipDuration)
 
         // 2. Only the quiet parts of each gap.
-        let usesLevels = levels.windowCount > 0 && levels.windowSeconds > 0
         var cuts: [Range<Double>] = []
-        if usesLevels {
+        if let levels {
             let threshold = quietThreshold(words: spoken, levels: levels)
             for gap in gaps {
                 cuts += quietParts(of: gap, levels: levels, thresholdDB: threshold)
@@ -77,7 +79,7 @@ nonisolated enum NonSpeechPlanner {
         }
 
         // 3. Edges on the quietest point nearby, never closer to a word.
-        guard usesLevels else { return cuts }
+        guard let levels else { return cuts }
         return cuts.compactMap { cut in
             let lower = cut.lowerBound <= 0 ? 0
                 : WordCutPlanner.quietest(in: cut.lowerBound...(cut.lowerBound + snapReach), preferring: cut.lowerBound, levels: levels)

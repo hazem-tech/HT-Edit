@@ -28,6 +28,8 @@ nonisolated struct FCPXMLMedia: Equatable, Sendable {
     var audioRate = 48_000
     /// The file's start timecode, as a time (`.zero` without a timecode track).
     var timecodeStart: CMTime = .zero
+    /// Final Cut's name for the video's color space.
+    var colorSpace = FCPXMLExporter.rec709
 }
 
 /// One clip on the timeline, as exported.
@@ -100,21 +102,30 @@ nonisolated enum FCPXMLExporter {
         let firstVideo = clips.first { $0.media.frameDuration != nil && $0.media.videoSize != nil }?.media
         let sequenceFrame = firstVideo?.frameDuration ?? defaultFrameDuration
         let sequenceSize = firstVideo?.videoSize ?? defaultSize
+        let sequenceColorSpace = firstVideo?.colorSpace ?? rec709
 
         // Resources: formats (shared by matching clips), then one asset per file.
         var resources: [String] = []
         var formatIDs: [FormatKey: String] = [:]
         var nextID = 1
-        func formatID(size: CGSize, frame: CMTime) -> String {
-            let key = FormatKey(width: Int(size.width.rounded()), height: Int(size.height.rounded()), frameValue: frame.value, frameScale: frame.timescale)
+        func formatID(size: CGSize, frame: CMTime, colorSpace: String) -> String {
+            let key = FormatKey(width: Int(size.width.rounded()), height: Int(size.height.rounded()), frameValue: frame.value, frameScale: frame.timescale, colorSpace: colorSpace)
             if let id = formatIDs[key] { return id }
             let id = "r\(nextID)"
             nextID += 1
             formatIDs[key] = id
-            resources.append(#"<format id="\#(id)" frameDuration="\#(timeString(frame))" width="\#(key.width)" height="\#(key.height)"/>"#)
+            let attributes = [
+                ("id", id),
+                ("name", formatName(width: key.width, height: key.height, frame: frame)),
+                ("frameDuration", timeString(frame)),
+                ("width", "\(key.width)"),
+                ("height", "\(key.height)"),
+                ("colorSpace", colorSpace),
+            ]
+            resources.append("<format \(attributeString(attributes))/>")
             return id
         }
-        let sequenceFormat = formatID(size: sequenceSize, frame: sequenceFrame)
+        let sequenceFormat = formatID(size: sequenceSize, frame: sequenceFrame, colorSpace: sequenceColorSpace)
 
         var assetIDs: [URL: String] = [:]
         var assetFormats: [URL: String] = [:]
@@ -122,7 +133,7 @@ nonisolated enum FCPXMLExporter {
             let media = clip.media
             var format: String?
             if let size = media.videoSize, let frame = media.frameDuration {
-                format = formatID(size: size, frame: frame)
+                format = formatID(size: size, frame: frame, colorSpace: media.colorSpace)
             }
             let id = "r\(nextID)"
             nextID += 1
@@ -317,6 +328,41 @@ nonisolated enum FCPXMLExporter {
         var height: Int
         var frameValue: CMTimeValue
         var frameScale: CMTimeScale
+        var colorSpace: String
+    }
+
+    // MARK: Formats
+
+    static let rec709 = "1-1-1 (Rec. 709)"
+
+    /// Final Cut's name for a video format, as it writes them: `FFVideoFormat1080p2997`
+    /// for the usual sizes, `FFVideoFormat1080x1920p30` for others (vertical video).
+    static func formatName(width: Int, height: Int, frame: CMTime) -> String {
+        let rate = rateCode(frame)
+        switch (width, height) {
+        case (1280, 720): return "FFVideoFormat720p\(rate)"
+        case (1920, 1080): return "FFVideoFormat1080p\(rate)"
+        default: return "FFVideoFormat\(width)x\(height)p\(rate)"
+        }
+    }
+
+    /// A frame rate as Final Cut writes it in format names: `2398`, `25`, `2997`, `5994`…
+    static func rateCode(_ frame: CMTime) -> String {
+        guard frame.value > 0, frame.timescale > 0 else { return "30" }
+        let rate = Double(frame.timescale) / Double(frame.value)
+        if abs(rate - rate.rounded()) < 0.001 { return "\(Int(rate.rounded()))" }
+        // NTSC rates: 23.976 → 2398, 29.97 → 2997, 59.94 → 5994.
+        return "\(Int((rate * 100).rounded()))"
+    }
+
+    /// Final Cut's name for a video track's color space, from its primaries and transfer function.
+    static func colorSpace(primaries: String?, transfer: String?) -> String {
+        guard primaries == (kCMFormatDescriptionColorPrimaries_ITU_R_2020 as String) else { return rec709 }
+        switch transfer {
+        case kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String: return "9-18-9 (Rec. 2020 HLG)"
+        case kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String: return "9-16-9 (Rec. 2020 PQ)"
+        default: return "9-1-9 (Rec. 2020)"
+        }
     }
 
     // MARK: Time
@@ -400,6 +446,11 @@ nonisolated enum FCPXMLExporter {
             let (naturalSize, transform, rate) = try await video.load(.naturalSize, .preferredTransform, .nominalFrameRate)
             media.videoSize = CompositionBuilder.presentationSize(naturalSize: naturalSize, transform: transform)
             media.frameDuration = frameDuration(forRate: rate)
+            if let description = try await video.load(.formatDescriptions).first {
+                let primaries = CMFormatDescriptionGetExtension(description, extensionKey: kCMFormatDescriptionExtension_ColorPrimaries) as? String
+                let transfer = CMFormatDescriptionGetExtension(description, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
+                media.colorSpace = colorSpace(primaries: primaries, transfer: transfer)
+            }
         }
         if let audio = try await asset.loadTracks(withMediaType: .audio).first {
             let descriptions = try await audio.load(.formatDescriptions)

@@ -419,15 +419,13 @@ private struct HoverCard: ViewModifier {
                     isShown = false
                 }
             }
-            // A popover, not an overlay: list rows can't draw over their neighbors.
-            .popover(isPresented: $isShown, arrowEdge: .bottom) {
-                Text(text)
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 280, alignment: .leading)
-                    .padding(10)
-                    .accessibilityIdentifier("highlightReason")
+            .onDisappear {
+                pending?.cancel()
+                isShown = false
             }
+            // A floating card, not a popover: a popover takes the next click
+            // just to close, and list rows can't draw over their neighbors.
+            .background { HoverCardPanel(text: text, isShown: isShown) }
     }
 }
 

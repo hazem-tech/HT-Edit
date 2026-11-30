@@ -373,6 +373,22 @@ struct FCPXMLExporterTests {
         #expect(!uids.contains(FCPXMLTitle.basic.uid))
     }
 
+    @Test func formatsAreNamedAndColoredLikeFinalCutsOwn() throws {
+        #expect(FCPXMLExporter.formatName(width: 1280, height: 720, frame: CMTime(value: 1001, timescale: 24000)) == "FFVideoFormat720p2398")
+        #expect(FCPXMLExporter.formatName(width: 1920, height: 1080, frame: CMTime(value: 1001, timescale: 30000)) == "FFVideoFormat1080p2997")
+        #expect(FCPXMLExporter.formatName(width: 1080, height: 1920, frame: frame30) == "FFVideoFormat1080x1920p30")
+        #expect(FCPXMLExporter.colorSpace(primaries: nil, transfer: nil) == "1-1-1 (Rec. 709)")
+        #expect(FCPXMLExporter.colorSpace(
+            primaries: kCMFormatDescriptionColorPrimaries_ITU_R_2020 as String,
+            transfer: kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String
+        ) == "9-18-9 (Rec. 2020 HLG)")
+
+        let xml = FCPXMLExporter.document(projectName: "F", clips: [FCPXMLClip(media: media("a.mov"), pieces: [KeptPiece(range: 0..<1)])])
+        let format = try #require(try XMLDocument(xmlString: xml).nodes(forXPath: "//resources/format").first as? XMLElement)
+        #expect(format.attribute(forName: "name")?.stringValue == "FFVideoFormat1080p30")
+        #expect(format.attribute(forName: "colorSpace")?.stringValue == "1-1-1 (Rec. 709)")
+    }
+
     @Test func titleTemplatesAreFoundByWhereTheyLive() {
         let user = FCPXMLTitle.template(at: URL(filePath: "/Users/me/Movies/Motion Templates.localized/Titles.localized/My Cat/Big/Big.moti"))
         #expect(user == FCPXMLTitle(uid: "~/Titles.localized/My Cat/Big/Big.moti", name: "Big"))

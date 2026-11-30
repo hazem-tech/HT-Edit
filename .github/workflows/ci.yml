@@ -49,11 +49,16 @@ jobs:
         run: grep -E "error:|warning:" build.log | sort -u | head -200 || true
 
       - name: Unit tests
+        # A hung test fails the step instead of running into the job's limit.
+        timeout-minutes: 15
         run: |
           set -o pipefail
           touch unit.log
           .github/scripts/sample-on-log.sh unit.log "Import fixture-portrait" portrait 2 &
           echo $! > unit-sampler.pid
+          # A restored project should settle within seconds: sample if it doesn't.
+          .github/scripts/sample-on-log.sh unit.log "Restored project" restore 25 &
+          echo $! > restore-sampler.pid
           xcodebuild test-without-building \
             -project "$PROJECT" -scheme "$SCHEME" -destination "$DESTINATION" \
             -derivedDataPath "$DERIVED_DATA" \
@@ -70,7 +75,7 @@ jobs:
           # take stack samples so a hang shows exactly where the main thread is.
           log stream --style compact --level debug --predicate 'subsystem == "ht.edit"' > app-ui.log 2>&1 &
           echo $! > log-stream.pid
-          kill "$(cat unit-sampler.pid 2>/dev/null)" 2>/dev/null || true
+          kill "$(cat unit-sampler.pid 2>/dev/null)" "$(cat restore-sampler.pid 2>/dev/null)" 2>/dev/null || true
           .github/scripts/sample-app.sh ui 4 &
           echo $! > sampler.pid
           xcodebuild test-without-building \

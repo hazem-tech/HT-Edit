@@ -24,7 +24,7 @@ struct NonSpeechPlannerTests {
         TimelineWord(id: "\(start)", clipID: clip, start: start, end: end, clipStart: start, clipEnd: end, text: "w", isApproximate: approximate)
     }
 
-    private func ranges(_ words: [TimelineWord], duration: Double = 10, levels: AudioLevels = .empty) -> [(Double, Double)] {
+    private func ranges(_ words: [TimelineWord], duration: Double = 10, levels: AudioLevels? = nil) -> [(Double, Double)] {
         NonSpeechPlanner.ranges(words: words, clipDuration: duration, levels: levels).map { ($0.lowerBound, $0.upperBound) }
     }
 
@@ -77,6 +77,10 @@ struct NonSpeechPlannerTests {
         let levels = makeLevels(quiet(1) + loud(1) + Array(repeating: AudioLevels.unanalyzed, count: 200))
         let result = ranges([word(1, 2)], duration: 4, levels: levels)
         #expect(same(result, [(0, 0.85)], tolerance: 0.011))
+    }
+
+    @Test func nothingIsCutBeforeTheAudioIsAnalyzed() {
+        #expect(ranges([word(1, 2)], duration: 4, levels: .empty).isEmpty)
     }
 
     @Test func aClipWithoutWordsKeepsEverything() {
