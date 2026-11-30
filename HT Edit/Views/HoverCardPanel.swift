@@ -30,7 +30,7 @@ struct HoverCardPanel: NSViewRepresentable {
 
     final class AnchorView: NSView {
         private var panel: NSPanel?
-        private var host: NSHostingView<HoverCardContent>?
+        private var host: NSHostingController<HoverCardContent>?
         private static let maxWidth: CGFloat = 300
         private static let gap: CGFloat = 4
 
@@ -49,16 +49,16 @@ struct HoverCardPanel: NSViewRepresentable {
             }
             let panel = panel ?? makePanel()
             let content = HoverCardContent(text: text)
-            let host: NSHostingView<HoverCardContent>
+            let host: NSHostingController<HoverCardContent>
             if let existing = self.host {
                 existing.rootView = content
                 host = existing
             } else {
-                host = NSHostingView(rootView: content)
-                panel.contentView = host
+                host = NSHostingController(rootView: content)
+                panel.contentView = host.view
                 self.host = host
             }
-            let size = host.sizeThatFits(ProposedViewSize(width: Self.maxWidth, height: nil))
+            let size = host.sizeThatFits(in: CGSize(width: Self.maxWidth, height: .greatestFiniteMagnitude))
 
             // Under the anchor, kept on screen; above it if there's no room below.
             let anchor = window.convertToScreen(convert(bounds, to: nil))

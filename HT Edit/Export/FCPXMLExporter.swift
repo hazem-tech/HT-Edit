@@ -357,12 +357,13 @@ nonisolated enum FCPXMLExporter {
 
     /// Final Cut's name for a video track's color space, from its primaries and transfer function.
     static func colorSpace(primaries: String?, transfer: String?) -> String {
-        guard primaries == (kCMFormatDescriptionColorPrimaries_ITU_R_2020 as String) else { return rec709 }
-        switch transfer {
-        case kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String: return "9-18-9 (Rec. 2020 HLG)"
-        case kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String: return "9-16-9 (Rec. 2020 PQ)"
-        default: return "9-1-9 (Rec. 2020)"
-        }
+        let rec2020 = kCMFormatDescriptionColorPrimaries_ITU_R_2020 as String
+        let hlg = kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String
+        let pq = kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String
+        guard primaries == rec2020 else { return rec709 }
+        if transfer == hlg { return "9-18-9 (Rec. 2020 HLG)" }
+        if transfer == pq { return "9-16-9 (Rec. 2020 PQ)" }
+        return "9-1-9 (Rec. 2020)"
     }
 
     // MARK: Time
