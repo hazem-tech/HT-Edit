@@ -264,8 +264,6 @@ struct WaveformTimelineView: View {
             .disabled(zoom >= TimelineZoom.range.upperBound)
             .help("Zoom in")
 
-            Button("Fit") { requestZoom(1, anchor: currentAnchor()) }
-                .controlSize(.small)
             Spacer()
             if model.isAnalyzing {
                 ProgressView()

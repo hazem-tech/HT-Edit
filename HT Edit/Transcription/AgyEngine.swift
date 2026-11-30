@@ -14,7 +14,7 @@ import os
 nonisolated enum EngineStatus: Equatable, Sendable {
     case unknown
     case checking
-    /// Ready, with the models the picker should offer (cheapest first).
+    /// Ready, with the models the picker should offer, in order.
     case ready([TranscriptionModel])
     case notInstalled
     case notSignedIn
@@ -35,7 +35,7 @@ nonisolated struct ReviewFinding: Equatable, Sendable {
     var reason: String
 }
 
-/// Answers a question about a transcript ("find repetition", "pick the worst
+/// Answers a question about a transcript ("fact check", "pick the worst
 /// parts"…) by pointing at its words.
 nonisolated protocol TranscriptReviewEngine: Sendable {
     /// - Parameters:
@@ -132,6 +132,33 @@ nonisolated enum AgyCommand {
         ].joined(separator: "\n")
     }
 
+    /// JSON Schema for the repetition search's answer.
+    static let repetitionSchema = #"{"type":"object","properties":{"pairs":{"type":"array","items":{"type":"object","properties":{"firstA":{"type":"integer"},"lastA":{"type":"integer"},"firstB":{"type":"integer"},"lastB":{"type":"integer"}},"required":["firstA","lastA","firstB","lastB"]}}},"required":["pairs"]}"#
+
+    /// Headless search for repeated sentences in the transcript in `fileName`.
+    static func repetition(fileName: String, model: String, timeout: Duration) -> [String] {
+        [
+            "-p", repetitionPrompt(fileName: fileName),
+            "--output-format", "json",
+            "--json-schema", repetitionSchema,
+            "--model", model,
+            "--print-timeout", "\(Int(timeout.components.seconds))s",
+        ]
+    }
+
+    static func repetitionPrompt(fileName: String) -> String {
+        [
+            "The file @\(fileName) is the transcript of a video, one spoken line per row, with the time it starts in brackets.",
+            "Every word is written as #N:word, where N is the word's number.",
+            "Find every sentence or phrase the speaker said more than once: retakes, restarts and false starts, where the same thing (or almost the same thing) is said again.",
+            "Answer with pairs of takes. For each pair give the numbers of the first and last word of take A (the earlier one) and take B (the later one). Each take should cover the whole sentence or phrase that was repeated, nothing more.",
+            "If something was said three times, give the first and second as one pair, and the second and third as another.",
+            "Only use word numbers that are in the file. If nothing was repeated, return an empty list.",
+            "Only read that file: don't run commands or change any files.",
+            #"Reply only with JSON of the form {"pairs":[{"firstA":3,"lastA":9,"firstB":10,"lastB":17}]}."#,
+        ].joined(separator: "\n")
+    }
+
     static func prompt(fileName: String, duration: Double, context: String) -> String {
         var lines = [
             "Transcribe the speech in the audio file @\(fileName) verbatim, in the language that is spoken.",
@@ -162,6 +189,24 @@ nonisolated enum AgyOutputParser {
     /// The passages a transcript review points at.
     static func findings(from stdout: String) throws -> [ReviewFinding] {
         try reply(FindingList.self, from: stdout, structured: { $0.highlights }, text: { try findings(fromText: $0) })
+    }
+
+    /// The pairs of repeated passages the repetition search found.
+    static func repetitions(from stdout: String) throws -> [RepetitionFinding] {
+        try reply(RepetitionList.self, from: stdout, structured: { $0.pairs }, text: { try repetitions(fromText: $0) })
+    }
+
+    /// Finds the JSON in a repetition reply: `{"pairs": [...]}` or a bare `[...]`.
+    static func repetitions(fromText text: String) throws -> [RepetitionFinding] {
+        let decoder = JSONDecoder()
+        for opener in ["{", "["] {
+            guard let start = text.firstIndex(of: Character(opener)),
+                  let end = text.lastIndex(of: opener == "{" ? "}" : "]"), start < end else { continue }
+            let data = Data(text[start...end].utf8)
+            if let list = try? decoder.decode(RepetitionList.self, from: data) { return list.pairs }
+            if let array = try? decoder.decode([RawRepetition].self, from: data) { return array.map(\.finding) }
+        }
+        throw AgyError.invalidOutput(String(text.prefix(200)))
     }
 
     /// Reads `agy --output-format json` output: the structured output if
@@ -255,6 +300,47 @@ nonisolated enum AgyOutputParser {
         }
     }
 
+    private struct RepetitionList: Decodable {
+        var pairs: [RepetitionFinding]
+
+        enum CodingKeys: String, CodingKey { case pairs }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            pairs = try container.decode([RawRepetition].self, forKey: .pairs).map(\.finding)
+        }
+    }
+
+    /// A pair whose word numbers may be integers, decimals or strings.
+    private struct RawRepetition: Decodable {
+        var finding: RepetitionFinding
+
+        enum CodingKeys: String, CodingKey { case firstA, lastA, firstB, lastB }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            func number(_ key: CodingKeys) throws -> Int {
+                try AgyOutputParser.wordNumber(in: container, forKey: key)
+            }
+            let firstA = try number(.firstA), firstB = try number(.firstB)
+            finding = RepetitionFinding(
+                firstA: firstA, lastA: (try? number(.lastA)) ?? firstA,
+                firstB: firstB, lastB: (try? number(.lastB)) ?? firstB
+            )
+        }
+    }
+
+    /// A word number written as an integer, a decimal or a string like `"#12"`.
+    fileprivate static func wordNumber<Key: CodingKey>(in container: KeyedDecodingContainer<Key>, forKey key: Key) throws -> Int {
+        if let value = try? container.decode(Int.self, forKey: key) { return value }
+        if let value = try? container.decode(Double.self, forKey: key), value.isFinite, abs(value) < 1e9 { return Int(value) }
+        let string = try container.decode(String.self, forKey: key)
+        guard let value = Int(string.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "#"))) else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Bad word number \(string)")
+        }
+        return value
+    }
+
     /// A finding whose word numbers may be integers, decimals or strings.
     private struct RawFinding: Decodable {
         var finding: ReviewFinding
@@ -264,13 +350,7 @@ nonisolated enum AgyOutputParser {
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             func number(_ key: CodingKeys) throws -> Int {
-                if let value = try? container.decode(Int.self, forKey: key) { return value }
-                if let value = try? container.decode(Double.self, forKey: key), value.isFinite, abs(value) < 1e9 { return Int(value) }
-                let string = try container.decode(String.self, forKey: key)
-                guard let value = Int(string.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "#"))) else {
-                    throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Bad word number \(string)")
-                }
-                return value
+                try AgyOutputParser.wordNumber(in: container, forKey: key)
             }
             let first = try number(.first)
             let last = (try? number(.last)) ?? first
@@ -321,7 +401,7 @@ nonisolated enum AgyOutputParser {
 // MARK: - Engine
 
 /// Runs the installed `agy`. Finding it is cached; everything else runs per call.
-actor AgyEngine: TranscriptionEngine, TranscriptReviewEngine {
+actor AgyEngine: TranscriptionEngine, TranscriptReviewEngine, RepetitionEngine {
     private let fixedExecutable: URL?
     private let chunkTimeout: Duration
     private var located: URL?
@@ -376,6 +456,22 @@ actor AgyEngine: TranscriptionEngine, TranscriptReviewEngine {
     /// Runs the review in a folder of its own that holds only the transcript,
     /// so `agy` has nothing else to read.
     func review(transcript: String, instruction: String, model: String) async throws -> [ReviewFinding] {
+        let stdout = try await runOnTranscript(transcript) { fileName in
+            AgyCommand.review(fileName: fileName, instruction: instruction, model: model, timeout: chunkTimeout)
+        }
+        return try AgyOutputParser.findings(from: stdout)
+    }
+
+    func repetitions(transcript: String, model: String) async throws -> [RepetitionFinding] {
+        let stdout = try await runOnTranscript(transcript) { fileName in
+            AgyCommand.repetition(fileName: fileName, model: model, timeout: chunkTimeout)
+        }
+        return try AgyOutputParser.repetitions(from: stdout)
+    }
+
+    /// Runs `agy` with `arguments(fileName)` in a temporary folder holding only
+    /// `transcript`, and returns what it printed.
+    private func runOnTranscript(_ transcript: String, arguments: (String) -> [String]) async throws -> String {
         guard let agy = await executable() else { throw AgyError.notInstalled }
         let folder = FileManager.default.temporaryDirectory
             .appending(path: "htedit-review-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -388,7 +484,7 @@ actor AgyEngine: TranscriptionEngine, TranscriptReviewEngine {
         do {
             output = try await ProcessRunner.run(
                 agy,
-                arguments: AgyCommand.review(fileName: fileName, instruction: instruction, model: model, timeout: chunkTimeout),
+                arguments: arguments(fileName),
                 currentDirectory: folder,
                 environment: environment(for: agy),
                 timeout: chunkTimeout + .seconds(30)
@@ -397,7 +493,7 @@ actor AgyEngine: TranscriptionEngine, TranscriptReviewEngine {
             throw AgyError.timedOut
         }
         guard output.status == 0 else { throw AgyError.from(output) }
-        return try AgyOutputParser.findings(from: output.stdout)
+        return output.stdout
     }
 
     // MARK: Locating agy

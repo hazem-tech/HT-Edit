@@ -6,13 +6,13 @@ A native macOS video editor built for Apple silicon. The first feature is **sile
 
 Two clips on one timeline. Silences are highlighted on the waveform, and a yellow line marks where the second clip starts:
 
-![Two landscape clips on the timeline, with silences highlighted](docs/screenshots/landscape.png)
+![Two clips on the timeline, with silences highlighted](docs/screenshots/landscape.png)
 
 | Vertical video | Empty editor |
 |---|---|
 | ![A portrait clip, with the player beside the timeline](docs/screenshots/portrait.png) | ![The editor before anything is imported](docs/screenshots/empty-state.png) |
 
-The clips are test videos the app generates itself: solid green frames, with a tone, then silence, then a tone. CI captures these screenshots by running the `ReadmeScreenshots` UI tests. To refresh them, run the **README screenshots** workflow.
+The clip is a short talking-head video bundled with the UI tests (`HT EditUITests/Fixtures/speaker.mp4`). CI captures these screenshots by running the `ReadmeScreenshots` UI tests: on a pull request that changes them, the refreshed screenshots are committed to the pull request itself, so they land on `main` in the same commit. To refresh them by hand, run the **README screenshots** workflow.
 
 ## Install
 
@@ -28,7 +28,7 @@ Or, in Terminal:
 xattr -dr com.apple.quarantine "/Applications/HT Edit.app"
 ```
 
-That's only for the first install. After that, HT Edit updates itself: it checks for a new version in the background (and on demand with **HT Edit ▸ Check for Updates…**), downloads it, checks it's signed with HT Edit's own key, installs it and relaunches. Updates installed this way aren't blocked by macOS.
+That's only for the first install. After that, HT Edit updates itself: it checks for a new version in the background (and on demand with **Check for Updates…** in **HT Edit ▸ Settings ▸ Updates**), downloads it, checks it's signed with HT Edit's own key, installs it and relaunches. Updates installed this way aren't blocked by macOS.
 
 ## Features
 
@@ -43,24 +43,30 @@ That's only for the first install. After that, HT Edit updates itself: it checks
   - **Clean** leaves them out. The timeline shows only what's kept, back to back, and its time is the edit's time. Cut words, and lines with nothing left, disappear from the transcript.
 - **Removed parts look disabled (in Full):** everything playback skips (silences, cut words, and parts without speech) is dimmed on the timeline: the same blue waveform at 30% opacity, with no gray over it. Each part has its own thin dark bar along the top, split wherever the reason changes: a pause can read *No speech*, *Silence*, *No speech*. Rest the pointer on a bar to see why that part was removed, with a **Preview** button that plays just that part; the card goes away as soon as the pointer leaves it.
 - **Playback:** always skips the removed parts.
-- **Automatic transcript with timestamps:** each clip is transcribed as soon as it's imported; there's no button to press. A **Retry** button appears in the inspector only if transcription failed or was cancelled. Each line shows when it was spoken. Click a line's time to jump there. The line that's playing is highlighted, and **Copy** puts the whole transcript, with timestamps, on the clipboard.
-- **Only speech is kept:** once a clip's transcript and word timing are done, what isn't speech is cut: before the first word, after the last, and pauses between words. A pause is only cut where the audio is actually quiet: anything loud in it is kept, in case it's speech the transcript missed (a click shorter than 50 ms doesn't count). 0.15 s is kept before each word and 0.2 s after it (twice that next to words whose time is only estimated), what's left has to be at least 0.5 s to be cut, and each cut edge lands on the quietest point nearby. Turn it off with **Cut parts without speech** in the inspector's **Speech** section.
+- **Automatic transcript with timestamps:** each clip is transcribed as soon as it's imported; there's no button to press. A **Retry** button appears in the inspector only if transcription failed or was cancelled. Each line shows when it was spoken. Click a line's time to jump there. The line that's playing is highlighted.
+- **Only speech is kept:** once a clip's transcript and word timing are done, what isn't speech is cut: before the first word, after the last, and pauses between words. Anything without transcribed words is cut however loud it is: breaths, noises, and speech too unclear to be transcribed. 0.15 s is kept before each word and 0.2 s after it (twice that next to words whose time is only estimated), what's left has to be at least 0.5 s to be cut, and each cut edge lands on the quietest point nearby. Turn it off with **Cut parts without speech** in the inspector's **Speech** section.
 - **Cut by deleting words:** click a word in the transcript to select it (and jump there). Shift-click extends the selection and ⌘-click adds or removes one word. Then press **⌫**: playback skips the deleted words, and they're struck through and dimmed in the transcript. Press **⌫** again on cut words to put them back, or use **Restore All**.
-- **AI Review:** type a question about the transcript in the inspector, or pick one from **Presets**: Find repetition, Pick worst parts (filler words, stumbles and weak or off-topic passages), Grammar check.
+- **AI Review:** type a question about the transcript in the inspector, or pick one from **Presets**: Fact check (wrong, outdated or doubtful claims, with the correction), Pick worst parts (filler words, stumbles and weak or off-topic passages), Grammar check.
   - The words it points at turn red. Rest the pointer on a line to see why each one was picked.
   - **Select** selects every highlighted word, so **⌫** cuts them all at once. **Clear** removes the highlights.
   - Nothing is cut until you delete words. It runs on Antigravity, with the model picked for transcription, and sends only the transcript text, never the audio.
-- **Export to Final Cut Pro:** the **Export** button in the toolbar saves the edit as an `.fcpxml` file (FCPXML 1.13, for Final Cut Pro 11 or later).
-  - It holds one project with a clip for each kept piece, pointing at your original files. Markers come along too.
-  - **Captions:** the kept words come along as titles above the video, timed by the word aligner. Each caption holds up to 3 words (about 1.5 s at most) and never runs past the end of a sentence, a pause or a cut. They use Final Cut's Basic Title; to use your own title, choose or drop its `.moti` file in **Settings ▸ Advanced**. Captions can be turned off there too.
-  - **Adjustment Clip:** a disabled native Adjustment Clip spans the whole edit, under the captions. Turn it on in Final Cut to grade or add effects to everything at once.
+- **Repetition:** once every clip is transcribed, a **Repetition** button appears at the top left of the toolbar. It looks for sentences you said more than once (retakes, restarts), using Antigravity plus a plain text comparison, and shows a spinner while it searches. Then a split screen shows two takes of the same sentence side by side: the left one plays, then the right one, and each has its own play button and scrubber to replay it.
+  - **←** keeps the left take and deletes the right one, **→** keeps the right one, **⌫** deletes both, and **Esc** puts the pair off (it's asked again after the others). **Space** plays or pauses.
+  - Only two takes at a time, so it's easy to tell which one sounds better. **Done** closes the screen; pairs left over are found again next time.
+- **Export to Final Cut Pro or DaVinci Resolve:** pick the app in the toolbar menu next to **Export** (Final Cut Pro by default). Export saves the edit straight to your **Downloads** folder, with no save dialog, and opens it in that app.
+  - **Final Cut Pro** gets FCPXML 1.13 (Final Cut Pro 11 or later) and opens the project right away.
+  - **DaVinci Resolve** gets FCPXML 1.10, which Resolve imports, plus the captions as an `.srt` subtitle file next to it. Resolve opens; import the timeline with **File ▸ Import ▸ Timeline…**.
+  - If the app isn't installed, the file is shown in Finder.
+  - The project has a clip for each kept piece, pointing at your original files. Markers come along too.
+  - **Captions** are always included: the kept words, as titles above the video, timed by the word aligner. Each caption holds up to 3 words (about 1.5 s at most) and never runs past the end of a sentence, a pause or a cut. In Final Cut they use the Basic Title; to use your own title, choose or drop its `.moti` file in **Settings ▸ Advanced**.
+  - **Adjustment Clip (Final Cut):** a disabled native Adjustment Clip spans the whole edit, under the captions. Turn it on in Final Cut to grade or add effects to everything at once.
   - Cuts are rounded to the nearest video frame, and the file's start timecode is respected.
 - **Markers:** press **M** to drop a blue marker at the playhead.
 - **Autosave:** the project (clips, cut words, markers, settings and transcripts) is saved 2 s after your last change, once the video isn't playing, and again when you quit. HT Edit reopens the last project at launch, with nothing transcribed again. **File ▸ New Project** (⇧⌘N) starts an empty one and **File ▸ Open Recent** opens an earlier one. Projects are kept in `~/Library/Application Support/HT Edit/Projects`.
 - **Appearance:** dark by default. Pick Light or System in **HT Edit ▸ Settings** (⌘,).
 - **Keyboard:** **Space** plays and pauses, **M** adds a marker and **⌫** cuts or restores the selected words, whatever has focus, except while typing in a text field. (While the clip sidebar has focus, ⌫ still deletes clips.)
 - **Smooth scrolling during playback:** the timeline pages along with the playhead, but once you scroll it yourself it stays where you put it until you start playback again.
-- **Zoom:** pinch on the trackpad, or use the zoom bar under the timeline: a logarithmic slider, **−**/**+** and **Fit**. Zooming keeps the playhead (or the middle of the view) in place.
+- **Zoom:** pinch on the trackpad, or use the zoom bar under the timeline: a logarithmic slider and **−**/**+**. Zooming keeps the playhead (or the middle of the view) in place.
 
 ## Transcription
 
@@ -69,7 +75,7 @@ Transcription runs through your own **Antigravity CLI (`agy`)**, under your Goog
 **One-time setup:** install the Antigravity CLI and sign in once with your Google account (run `agy` in Terminal). That's all.
 
 **Every time:** nothing to do. Each clip is transcribed as soon as it's imported.
-- Optional: pick another **model** in the inspector's **Transcription** section. Only models that can transcribe audio with timestamps are listed, and the cheapest one your account offers is selected by default. Your choice is remembered, and picking another model transcribes the clips again.
+- Optional: pick another **model** in the inspector's **Transcription** section. Every Gemini model your account offers in `agy models` is listed (other makers' models can't hear audio): Gemini 3.8 Flash (Low) first and selected by default, then every Low model, every Medium one and every High one, in the order Antigravity lists them. Your choice is remembered, and picking another model transcribes the clips again.
 - If something goes wrong (Antigravity isn't signed in, or a part failed), the tab says why and shows **Retry**.
 
 How it works:
@@ -116,8 +122,8 @@ Running `agy` and reading your sign-in means HT Edit runs **without the App Sand
 | Word timing and cuts | `Transcription/WordAligner.swift` (runs `align.py` through `uv`), `Transcription/align.py` (MMS forced alignment), `Model/TranscriptWords.swift`, `Model/WordCuts.swift` (cuts snapped to the quietest point of each pause), `Model/NonSpeech.swift` (what isn't speech), `Model/RemovedRanges.swift` (everything removed, and why) |
 | Clean layout | `Model/EditMap.swift` (what's kept, back to back: maps the full timeline to the edit) |
 | AI review | `Transcription/TranscriptReview.swift` (presets, highlights), `AgyEngine.swift` (`review`: runs `agy` on the transcript text) |
-| Export | `Model/EditDecisions.swift` (each clip's kept pieces), `Export/FCPXMLExporter.swift` (FCPXML 1.13, frame-snapped, start timecode, caption titles, adjustment clip), `Model/Captions.swift` (caption phrases) |
-| UI | `ContentView.swift` (toolbar: Full/Clean, Export), `Views/*` (including `InspectorView`, `SilenceSections`, `TranscriptSections`, `EditorKeyMonitor` for Space/M/⌫, `WordClickArea` for Shift/⌘-clicks on words, `SettingsView`, `ProjectCommands`, `TimelineZoom`), `App/ProjectStore.swift` (autosave), `App/AppSettings.swift` (appearance, export settings), `Model/Marker.swift`, `App/WarmUp.swift` |
+| Export | `Model/EditDecisions.swift` (each clip's kept pieces), `Export/FCPXMLExporter.swift` (FCPXML 1.13 for Final Cut, 1.10 for Resolve, frame-snapped, start timecode, caption titles, adjustment clip), `Export/ExportTarget.swift` (Downloads, SRT, opening the app), `Model/Captions.swift` (caption phrases) |
+| UI | `ContentView.swift` (toolbar: Repetition, Full/Clean, Export), `Views/RepetitionReviewView.swift` and `Transcription/RepetitionReview.swift` (the repetition screen), `Views/*` (including `InspectorView`, `SilenceSections`, `TranscriptSections`, `EditorKeyMonitor` for Space/M/⌫, `WordClickArea` for Shift/⌘-clicks on words, `SettingsView`, `ProjectCommands`, `TimelineZoom`), `App/ProjectStore.swift` (autosave), `App/AppSettings.swift` (appearance, export target, caption title), `Model/Marker.swift`, `App/WarmUp.swift` |
 
 Project settings: Swift 6, MainActor-by-default, macOS 27.
 

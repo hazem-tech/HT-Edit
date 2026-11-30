@@ -26,12 +26,11 @@ struct HT_EditApp: App {
         .commands {
             // View ▸ Show Sidebar (⌃⌘S) for the clip sidebar, hidden at launch.
             SidebarCommands()
-            CheckForUpdatesCommand(updater: updater)
             ProjectCommands()
         }
 
         Settings {
-            SettingsView()
+            SettingsView(updater: updater)
         }
     }
 }

@@ -7,10 +7,10 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// HT Edit ▸ Settings (⌘,): the appearance, and what the export adds.
+/// HT Edit ▸ Settings (⌘,): the appearance, updates, and the caption title.
 struct SettingsView: View {
+    var updater: SoftwareUpdater?
     @AppStorage(AppAppearance.defaultsKey) private var appearance = AppAppearance.default.rawValue
-    @AppStorage(ExportSettings.includesCaptionsKey) private var includesCaptions = true
     @AppStorage(ExportSettings.captionTitleUIDKey) private var titleUID = ""
     @AppStorage(ExportSettings.captionTitleNameKey) private var titleName = ""
     @State private var titleError: String?
@@ -29,13 +29,23 @@ struct SettingsView: View {
             }
 
             Section {
-                Toggle("Add captions to the FCPXML export", isOn: $includesCaptions)
-                    .help("Writes the kept words as titles above the video, a few words at a time, timed by the word aligner.")
+                LabeledContent("Version", value: Self.version)
+                if let updater, SoftwareUpdater.isEnabled {
+                    Toggle("Check for updates automatically", isOn: Binding(
+                        get: { updater.automaticallyChecksForUpdates },
+                        set: { updater.automaticallyChecksForUpdates = $0 }
+                    ))
+                    LabeledContent("Updates") {
+                        Button("Check for Updates…") { updater.checkForUpdates() }
+                            .disabled(!updater.canCheckForUpdates)
+                            .accessibilityIdentifier("checkForUpdatesButton")
+                    }
+                } else {
+                    Text("Updates are off in development builds. Install a release to get updates.")
+                        .foregroundStyle(.secondary)
+                }
             } header: {
-                Text("Export")
-            } footer: {
-                Text("The export also adds a disabled Adjustment Clip over the whole edit, under the captions.")
-                    .foregroundStyle(.secondary)
+                Text("Updates")
             }
 
             Section {
@@ -66,13 +76,20 @@ struct SettingsView: View {
             } header: {
                 Text("Advanced")
             } footer: {
-                Text("Captions use Final Cut's Basic Title. To use your own, choose or drop its .moti file. It has to be in Movies ▸ Motion Templates, where Final Cut finds it.")
+                Text("Every export has the kept words as captions. In Final Cut they use the Basic Title. To use your own, choose or drop its .moti file. It has to be in Movies ▸ Motion Templates, where Final Cut finds it.")
                     .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private static var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String
+        return build.map { $0 == short ? short : "\(short) (\($0))" } ?? short
     }
 
     private var appearanceSelection: Binding<AppAppearance> {

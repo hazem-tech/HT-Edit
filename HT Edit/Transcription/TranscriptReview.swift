@@ -2,8 +2,8 @@
 //  TranscriptReview.swift
 //  HT Edit
 //
-//  Asks the model a question about the transcript ("find repetition", "pick
-//  the worst parts"…) through Antigravity, and highlights the words it points
+//  Asks the model a question about the transcript ("fact check", "pick the
+//  worst parts"…) through Antigravity, and highlights the words it points
 //  at. Highlights only mark words: nothing is cut until the user deletes them.
 //
 
@@ -13,7 +13,7 @@ import os
 
 /// A ready-made question for the transcript review.
 nonisolated enum ReviewPreset: String, CaseIterable, Identifiable, Sendable {
-    case repetition
+    case factCheck
     case worstParts
     case grammar
 
@@ -21,7 +21,7 @@ nonisolated enum ReviewPreset: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .repetition: "Find repetition"
+        case .factCheck: "Fact check"
         case .worstParts: "Pick worst parts"
         case .grammar: "Grammar check"
         }
@@ -37,8 +37,8 @@ nonisolated enum ReviewPreset: String, CaseIterable, Identifiable, Sendable {
     /// What's sent to the model.
     var instruction: String {
         switch self {
-        case .repetition:
-            "Find repetition: sentences or phrases said more than once (retakes, false starts, restarts). Point at every take except the best one, and say which take it repeats."
+        case .factCheck:
+            "Fact check: point at statements that are factually wrong, outdated, misleading or doubtful (numbers, dates, names, quotes, claims about how things work). In the reason, say what's wrong and what is correct, briefly. Don't point at opinions or jokes."
         case .worstParts:
             "Pick the worst parts, everything that should be cut: filler words and verbal tics (um, uh, like, you know, basically, and their equivalents in the spoken language), stumbles, and weak, rambling, unclear or off-topic passages. Say which it is in the reason."
         case .grammar:

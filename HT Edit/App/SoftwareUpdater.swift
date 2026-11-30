@@ -8,11 +8,14 @@
 //  The release workflow signs every update and writes the appcast.
 //
 
+import Combine
+import Foundation
+import Observation
 import Sparkle
-import SwiftUI
 
 /// Checks for updates in the background, and on demand from
-/// HT Edit ▸ Check for Updates…
+/// Settings ▸ Updates.
+@Observable
 final class SoftwareUpdater {
     /// Debug builds (and every test run) never check or show update windows.
     #if DEBUG
@@ -21,26 +24,38 @@ final class SoftwareUpdater {
     static let isEnabled = true
     #endif
 
-    private let controller = SPUStandardUpdaterController(
+    /// `false` while a check is already going on (and in debug builds).
+    private(set) var canCheckForUpdates = false
+
+    @ObservationIgnored private let controller = SPUStandardUpdaterController(
         startingUpdater: SoftwareUpdater.isEnabled,
         updaterDelegate: nil,
         userDriverDelegate: nil
     )
+    @ObservationIgnored private var observation: AnyCancellable?
+
+    init() {
+        guard Self.isEnabled else { return }
+        observation = controller.updater.publisher(for: \.canCheckForUpdates)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] value in self?.canCheckForUpdates = value }
+    }
+
+    /// Whether Sparkle looks for updates by itself, once a day.
+    var automaticallyChecksForUpdates: Bool {
+        get {
+            access(keyPath: \.automaticallyChecksForUpdates)
+            return controller.updater.automaticallyChecksForUpdates
+        }
+        set {
+            withMutation(keyPath: \.automaticallyChecksForUpdates) {
+                controller.updater.automaticallyChecksForUpdates = newValue
+            }
+        }
+    }
 
     func checkForUpdates() {
         guard Self.isEnabled else { return }
         controller.checkForUpdates(nil)
-    }
-}
-
-/// HT Edit ▸ Check for Updates…, right below About.
-struct CheckForUpdatesCommand: Commands {
-    let updater: SoftwareUpdater
-
-    var body: some Commands {
-        CommandGroup(after: .appInfo) {
-            Button("Check for Updates…") { updater.checkForUpdates() }
-                .disabled(!SoftwareUpdater.isEnabled)
-        }
     }
 }

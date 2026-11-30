@@ -5,19 +5,17 @@
 
 import Foundation
 
-/// Finds what isn't speech in a clip: stretches outside its transcribed
-/// words that are also quiet on the audio.
+/// Finds what isn't speech in a clip: everything outside its transcribed words.
 ///
 /// Used once a clip's transcript is complete and its word times are measured,
-/// so the edit keeps only speech: no silences, and no noises that aren't words.
+/// so the edit keeps only the words: no silences, breaths, noises, or speech
+/// too unclear to be transcribed, however loud. Only the transcript decides
+/// what's kept.
 ///
-/// Word times alone aren't trusted: the aligner can miss a word (digits, a
-/// mumble, a word the model left out) or place one a little early or late.
-/// So a gap between words is only cut where the audio is quiet compared with
-/// the clip's speech; anything loud in it is kept as speech the transcript
-/// missed (a click shorter than `minimumSound` doesn't count). Cut edges keep
-/// a margin around words (more around words whose time is only estimated) and
-/// snap to the quietest point nearby.
+/// Word times can be a little early or late, so a safety margin is kept
+/// around every word (wider around words whose time is only estimated) and
+/// real speech is never clipped. The audio is only used to move each cut
+/// edge to the quietest point nearby, and to leave alone what isn't analyzed yet.
 nonisolated enum NonSpeechPlanner {
     /// Pauses shorter than this are kept, so speech flows naturally.
     static let minimumGap = 0.5
@@ -27,18 +25,12 @@ nonisolated enum NonSpeechPlanner {
     static let tailPadding = 0.2
     /// Next to a word whose time is estimated, the padding is this many times larger.
     static let approximateFactor = 2.0
-    /// Sounds in a pause shorter than this are clicks, not speech: they don't break the cut.
+    /// Unanalyzed stretches shorter than this don't break a cut.
     static let minimumSound = 0.05
     /// How far a cut edge may move to land on the quietest point.
     static let snapReach = 0.04
-    /// Quiet is this far below the clip's typical speech level...
-    static let quietBelowSpeech: Float = 25
-    /// ...and never louder than this (dBFS).
-    static let quietCeiling: Float = -35
-
     /// Clip-second ranges without speech, sorted and non-overlapping: before
-    /// the first word, after the last, and long pauses between words, where
-    /// the audio is quiet. A clip without words gets none (nothing to tell
+    /// the first word, after the last, and long pauses between words. A clip without words gets none (nothing to tell
     /// speech from), and neither does one whose audio isn't analyzed yet.
     /// `levels: nil` uses the word gaps as they are, without checking the audio.
     static func ranges(words: [TimelineWord], clipDuration: Double, levels: AudioLevels? = nil) -> [Range<Double>] {
@@ -67,12 +59,11 @@ nonisolated enum NonSpeechPlanner {
         }
         addGap(last.clipEnd + tail(last), clipDuration)
 
-        // 2. Only the quiet parts of each gap.
+        // 2. All of each gap, loud or not, except what isn't analyzed yet.
         var cuts: [Range<Double>] = []
         if let levels {
-            let threshold = quietThreshold(words: spoken, levels: levels)
             for gap in gaps {
-                cuts += quietParts(of: gap, levels: levels, thresholdDB: threshold)
+                cuts += analyzedParts(of: gap, levels: levels)
             }
         } else {
             cuts = gaps
@@ -89,40 +80,18 @@ nonisolated enum NonSpeechPlanner {
         }
     }
 
-    /// The level (dBFS) below which a gap counts as quiet: well below the
-    /// clip's typical speech, measured inside its words.
-    static func quietThreshold(words: [TimelineWord], levels: AudioLevels) -> Float {
-        let seconds = levels.windowSeconds
-        var inside: [Float] = []
-        for word in words where !word.isApproximate {
-            let first = max(0, Int(word.clipStart / seconds))
-            let last = min(levels.windowCount, Int((word.clipEnd / seconds).rounded(.up)))
-            guard first < last else { continue }
-            for index in first..<last where levels.rmsDB[index].isFinite {
-                inside.append(levels.rmsDB[index])
-            }
-        }
-        guard !inside.isEmpty else { return quietCeiling }
-        // An hour of speech is ~300k windows: a spread-out sample is plenty for a median.
-        if inside.count > 20_000 {
-            let step = inside.count / 20_000 + 1
-            inside = stride(from: 0, to: inside.count, by: step).map { inside[$0] }
-        }
-        inside.sort()
-        let speech = inside[inside.count / 2]
-        return min(quietCeiling, speech - quietBelowSpeech)
-    }
-
-    /// The parts of `gap` (clip seconds) quieter than `thresholdDB` for at
-    /// least `minimumGap`, keeping a margin around anything loud in it.
-    /// Unanalyzed windows are never quiet.
-    static func quietParts(of gap: Range<Double>, levels: AudioLevels, thresholdDB: Float) -> [Range<Double>] {
+    /// The parts of `gap` (clip seconds) whose audio is analyzed, at least
+    /// `minimumGap` long, with a margin kept next to what isn't analyzed yet
+    /// (it may hold speech).
+    static func analyzedParts(of gap: Range<Double>, levels: AudioLevels) -> [Range<Double>] {
         let seconds = levels.windowSeconds
         let firstWindow = max(0, Int((gap.lowerBound / seconds).rounded(.up)))
         let endWindow = min(levels.windowCount, Int(gap.upperBound / seconds))
         guard firstWindow < endWindow else { return [] }
         let slice = Array(levels.rmsDB[firstWindow..<endWindow])
-        // Quiet runs split only by a click are one run.
+        // Unanalyzed windows hold +∞, so they're the only ones never "silent".
+        let thresholdDB = Float.greatestFiniteMagnitude
+        // Runs split only by a moment of unanalyzed audio are one run.
         let click = Int((minimumSound / seconds).rounded())
         var runs: [Range<Int>] = []
         for run in SilenceDetector.silentRuns(in: slice, thresholdDB: thresholdDB) {
@@ -136,7 +105,7 @@ nonisolated enum NonSpeechPlanner {
         for run in runs {
             let startsAtGap = run.lowerBound == 0
             let endsAtGap = run.upperBound == slice.count
-            // Sound inside the gap is treated like a word: margins around it.
+            // Unanalyzed audio inside the gap is treated like a word: margins around it.
             var lower = startsAtGap ? gap.lowerBound : Double(firstWindow + run.lowerBound) * seconds + tailPadding
             var upper = endsAtGap ? gap.upperBound : Double(firstWindow + run.upperBound) * seconds - leadPadding
             lower = max(lower, gap.lowerBound)

@@ -47,15 +47,56 @@ struct TranscriptWordsTests {
         #expect(words[1].isApproximate && !words[0].isApproximate && !words[2].isApproximate)
     }
 
-    @Test func filledTimesStayInOrderAndInsideTheLine() {
+    @Test func filledTimesStayInOrder() {
         let segment = TranscriptSegment(start: 1, end: 2, text: "a b")
         let words = TranscriptWords.filling(["a", "b"], times: [
             TranscriptWord(start: 0.5, end: 1.6, text: ""),
             TranscriptWord(start: 1.4, end: 2.5, text: ""),
         ], in: segment)
-        #expect(words[0].start == 1)
+        #expect(words[0].start == 0.5, "measured times win over the model's guess for the line")
         #expect(words[1].start == 1.6, "never before the previous word ends")
-        #expect(words[1].end == 2)
+        #expect(words[1].end == 2.5)
+    }
+
+    /// The model guessed a line too early: every measured word lies after its
+    /// end. They used to be clamped to the end and squeezed to nothing, so they
+    /// had no dots, never highlighted and were missing from the captions.
+    @Test func wordsMeasuredOutsideTheLineKeepTheirTimes() {
+        let segment = TranscriptSegment(start: 4, end: 5, text: "we said this")
+        let words = TranscriptWords.filling(["we", "said", "this"], times: [
+            TranscriptWord(start: 5.3, end: 5.5, text: ""),
+            TranscriptWord(start: 5.6, end: 5.9, text: ""),
+            TranscriptWord(start: 6.0, end: 6.4, text: ""),
+        ], in: segment)
+        #expect(words.map(\.start) == [5.3, 5.6, 6.0])
+        let allHaveLength = words.allSatisfy { $0.end - $0.start >= TranscriptWords.minimumDuration }
+        #expect(allHaveLength)
+        let bounds = TranscriptWords.bounds(of: segment, words: words)
+        #expect(bounds.start == 4 && bounds.end == 6.4, "the line grows to hold its words")
+    }
+
+    @Test func wordsSqueezedToNothingAreGivenTime() {
+        let words = TranscriptWords.withLength([
+            TranscriptWord(start: 1, end: 1.5, text: "a"),
+            TranscriptWord(start: 2, end: 2, text: "b"),
+            TranscriptWord(start: 2, end: 2, text: "c"),
+        ])
+        #expect(words[0].end == 1.5, "a word with length is left alone")
+        #expect(abs(words[1].start - 2) < 1e-9 && abs(words[1].end - 2.04) < 1e-9)
+        #expect(abs(words[2].start - 2.04) < 1e-9 && abs(words[2].end - 2.08) < 1e-9)
+    }
+
+    @Test func aSavedLineWithSqueezedWordsStillHighlightsAndHasCaptions() {
+        let clip = UUID()
+        let transcripts = [clip: [TranscriptSegment(start: 1, end: 2, text: "x y z", words: [
+            TranscriptWord(start: 2, end: 2, text: "x"),
+            TranscriptWord(start: 2, end: 2, text: "y"),
+            TranscriptWord(start: 2, end: 2, text: "z"),
+        ])]]
+        let words = TranscriptTimeline.segments(transcripts: transcripts, clips: [(clip, 10)]).flatMap(\.words)
+        #expect(words.first { $0.start <= 2.05 && 2.05 < $0.end }?.text == "y")
+        let captions = CaptionPlanner.captions(words: words, deleted: [], map: EditMap(skips: [], duration: 10))
+        #expect(captions.map(\.text).joined(separator: " ") == "x y z")
     }
 
     @Test func wordsArePlacedOnTheTimelineWithStableIDs() {

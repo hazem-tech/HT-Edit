@@ -128,6 +128,12 @@ struct EditorKeyMonitor: NSViewRepresentable {
                   window.attachedSheet == nil,
                   NSApp.modalWindow == nil else { return false }
             let responder = window.firstResponder
+            if model.repetition.phase == .reviewing, let handler = model.repetition.keyHandler {
+                guard !(responder is NSText),
+                      let command = RepetitionKeyCommand.command(keyCode: event.keyCode, modifiers: event.modifierFlags) else { return false }
+                handler(command)
+                return true
+            }
             let command = EditorKeyCommand.command(
                 keyCode: event.keyCode,
                 characters: event.charactersIgnoringModifiers,

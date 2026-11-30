@@ -98,14 +98,6 @@ struct TranscriptTimelineTests {
         #expect(TranscriptTimeline.activeIndex(at: time, in: segments) == expected)
     }
 
-    @Test func plainTextHasOneStampedLinePerSegment() {
-        let segments = [
-            TimelineSegment(id: "0", clipID: UUID(), start: 2, end: 3, text: "Hi."),
-            TimelineSegment(id: "1", clipID: UUID(), start: 75, end: 76, text: "Bye."),
-        ]
-        #expect(TranscriptTimeline.plainText(segments) == "[0:02] Hi.\n[1:15] Bye.")
-    }
-
     // MARK: Model catalog
 
     @Test @MainActor func catalogDefaultsToTheCheapestModel() {
@@ -117,25 +109,43 @@ struct TranscriptTimelineTests {
         #expect(testModelPair.count == 2)
     }
 
-    @Test func availableModelsComeFromTheAgyListCheapestFirst() {
-        // Listed most expensive first: the result is still cheapest first.
+    @Test func everyGeminiModelIsListedByEffortWith38LowFirst() {
         let list = """
         Available models:
-          claude-sonnet-5-5        Claude Sonnet
-          \(testModelPair[1].id)    \(testModelPair[1].displayName) (default)
-          \(testModelPair[0].id)    \(testModelPair[0].displayName)
+          claude-sonnet-5-5             Claude Sonnet 5.5
+          gpt-6                         GPT-6
+          gemini-3.8-flash-high         Gemini 3.8 Flash (High)
+          gemini-3.5-pro-medium         Gemini 3.5 Pro (Medium)
+          gemini-3.8-flash-medium       Gemini 3.8 Flash (Medium) (default)
+          gemini-3.5-pro-low            Gemini 3.5 Pro (Low)
+          gemini-3.8-flash-low          Gemini 3.8 Flash (Low)
+          gemini-3.9-flash-lite-low     Gemini 3.9 Flash Lite (Low)
+          gemini-3.5-pro-high           Gemini 3.5 Pro (High)
+          gemini-2.5-flash              Gemini 2.5 Flash
         """
-        // Claude can't hear audio.
-        #expect(TranscriptionModel.available(inModelList: list) == testModelPair)
+        #expect(TranscriptionModel.available(inModelList: list).map(\.id) == [
+            "gemini-3.8-flash-low",
+            "gemini-3.5-pro-low", "gemini-3.9-flash-lite-low",
+            "gemini-3.5-pro-medium", "gemini-3.8-flash-medium",
+            "gemini-3.8-flash-high", "gemini-3.5-pro-high",
+            "gemini-2.5-flash",
+        ], "3.8 Low first, then Low, Medium, High, each in agy's order; no Claude or GPT")
     }
 
-    @Test func aLongerNameIsntTheModel() {
-        // "-lite" is a different model, and so is a name that carries on.
-        #expect(TranscriptionModel.available(inModelList: "\(testModelID)-lite\n\(testModelID) lite\n\(testModelID)2").isEmpty)
+    @Test func displayNamesAreReadToo() {
+        let models = TranscriptionModel.available(inModelList: "Gemini 3.8 Flash (High)\nGemini 3.8 Flash (Low)\nClaude Opus 5.5")
+        #expect(models.map(\.id) == ["gemini-3.8-flash-low", "gemini-3.8-flash-high"])
+        #expect(models.map(\.displayName) == ["Gemini 3.8 Flash (Low)", "Gemini 3.8 Flash (High)"])
     }
 
-    @Test func availableModelsMatchDisplayNamesAndPreviewSlugs() {
-        #expect(TranscriptionModel.available(inModelList: "\(otherTestModel.displayName)\n\(testModelID)-preview") == testModelPair)
-        #expect(TranscriptionModel.available(inModelList: "gpt-oss-120b").isEmpty)
+    @Test func withoutThePreferredModelTheOrderStillHolds() {
+        let models = TranscriptionModel.available(inModelList: "gemini-4.0-pro-high, gemini-4.0-pro-low.")
+        #expect(models.map(\.id) == ["gemini-4.0-pro-low", "gemini-4.0-pro-high"])
+        #expect(TranscriptionModel.available(inModelList: "gpt-oss-120b, gemini-cli 1.2").isEmpty)
+    }
+
+    @Test func slugsGetReadableNames() {
+        #expect(TranscriptionModel.displayName(for: "gemini-3.8-flash-low") == "Gemini 3.8 Flash (Low)")
+        #expect(TranscriptionModel.displayName(for: "gemini-2.5-flash-lite-preview") == "Gemini 2.5 Flash Lite Preview")
     }
 }

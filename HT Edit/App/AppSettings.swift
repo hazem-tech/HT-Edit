@@ -51,15 +51,11 @@ nonisolated enum AppAppearance: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// What the FCPXML export adds besides the edit, remembered across launches.
+/// Export choices, remembered across launches.
 nonisolated enum ExportSettings {
-    static let includesCaptionsKey = "exportIncludesCaptions"
+    static let targetKey = "exportTarget"
     static let captionTitleUIDKey = "captionTitleUID"
     static let captionTitleNameKey = "captionTitleName"
-
-    static func includesCaptions(_ defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: includesCaptionsKey) as? Bool ?? true
-    }
 
     /// The title captions are written with: Basic Title unless one was picked.
     static func captionTitle(_ defaults: UserDefaults = .standard) -> FCPXMLTitle {

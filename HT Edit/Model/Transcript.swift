@@ -106,7 +106,11 @@ nonisolated enum TranscriptTimeline {
         var clipStart = 0.0
         for clip in clips {
             for (index, segment) in (transcripts[clip.id] ?? []).enumerated() where segment.start < clip.duration {
-                let words = (segment.words ?? TranscriptWords.evenlySpread(segment))
+                // Transcripts saved before words were given a minimum length
+                // can hold words squeezed to nothing: lengthen them here too.
+                let measured = segment.words.map(TranscriptWords.withLength)
+                let bounds = measured.map { TranscriptWords.bounds(of: segment, words: $0) } ?? (start: segment.start, end: segment.end)
+                let words = (measured ?? TranscriptWords.evenlySpread(segment))
                     .filter { $0.start < clip.duration }
                     .map { word in
                         let end = min(word.end, clip.duration)
@@ -124,15 +128,18 @@ nonisolated enum TranscriptTimeline {
                 result.append(TimelineSegment(
                     id: "\(clip.id.uuidString)-\(index)",
                     clipID: clip.id,
-                    start: clipStart + segment.start,
-                    end: clipStart + min(segment.end, clip.duration),
+                    start: clipStart + bounds.start,
+                    end: clipStart + min(bounds.end, clip.duration),
                     text: segment.text,
                     words: words
                 ))
             }
             clipStart += clip.duration
         }
-        return result
+        // A line stretched to hold its words can start before the one ahead of it.
+        return result.enumerated()
+            .sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }
+            .map(\.element)
     }
 
     /// Index of the segment playing at `time`: the last one starting at or before it.
@@ -143,12 +150,5 @@ nonisolated enum TranscriptTimeline {
             if segments[mid].start <= time { low = mid + 1 } else { high = mid }
         }
         return low == 0 ? nil : low - 1
-    }
-
-    /// Plain text with a `[m:ss]` stamp per line, for copying.
-    static func plainText(_ segments: [TimelineSegment]) -> String {
-        segments
-            .map { "[\(TimeFormatting.string($0.start, fractionDigits: 0))] \($0.text)" }
-            .joined(separator: "\n")
     }
 }

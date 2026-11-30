@@ -14,10 +14,11 @@ struct ContentView: View {
     @State private var model: EditorViewModel
     @State private var isImporterPresented = false
     @State private var isInspectorPresented = true
-    /// The FCPXML being saved, while the save panel shows.
-    @State private var exportFile: FCPXMLFile?
-    @State private var isExporterPresented = false
     @State private var isExporting = false
+    /// Where Export sends the edit; remembered across launches.
+    @AppStorage(ExportSettings.targetKey) private var exportTarget = ExportTarget.finalCut
+    /// What to tell the user after an export, when there's something to tell.
+    @State private var exportNotice: String?
     /// The clip sidebar starts hidden; the sidebar button or ⌃⌘S shows it.
     @State private var columnVisibility = NavigationSplitViewVisibility.detailOnly
 
@@ -36,24 +37,18 @@ struct ContentView: View {
             // Toolbar, file importer and alert live inside the detail column:
             // presentations attached outside a split view's columns may never show on macOS.
             Group {
-                if model.hasMedia {
+                if model.hasMedia && model.repetition.phase == .reviewing {
+                    RepetitionReviewView(model: model)
+                } else if model.hasMedia {
                     editor
                 } else {
                     emptyState
                 }
             }
-            // On its own view: a file importer and exporter on the same view
-            // don't both present.
-            .fileExporter(
-                isPresented: $isExporterPresented,
-                document: exportFile,
-                contentType: FCPXMLFile.contentType,
-                defaultFilename: model.exportName
-            ) { result in
-                exportFile = nil
-                if case .failure(let error) = result {
-                    model.errorMessage = "Couldn't save the FCPXML: \(error.localizedDescription)"
-                }
+            .alert("Exported", isPresented: noticeBinding) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(exportNotice ?? "")
             }
             .inspector(isPresented: inspectorBinding) {
                 InspectorView(model: model)
@@ -170,6 +165,10 @@ struct ContentView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            RepetitionButton(model: model)
+        }
+
         ToolbarItem(placement: .principal) {
             Picker("Layout", selection: $model.layout) {
                 ForEach(EditorLayout.allCases) { Text($0.title).tag($0) }
@@ -190,11 +189,20 @@ struct ContentView: View {
             .help("Add videos to the timeline (⌘O)")
             .accessibilityIdentifier("addButton")
 
-            Button("Export FCPXML", systemImage: "square.and.arrow.up") {
-                exportFCPXML()
+            Picker("Export To", selection: $exportTarget) {
+                ForEach(ExportTarget.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .fixedSize()
+            .help("The app the edit is exported to")
+            .accessibilityIdentifier("exportTargetPicker")
+
+            Button("Export", systemImage: "square.and.arrow.up") {
+                export()
             }
             .disabled(model.placedClips.isEmpty || isExporting)
-            .help("Export the edit as FCPXML for Final Cut Pro")
+            .help("Save the edit to Downloads and open it in \(exportTarget.title)")
             .accessibilityIdentifier("exportButton")
 
             Button("Inspector", systemImage: "sidebar.trailing") {
@@ -207,19 +215,26 @@ struct ContentView: View {
 
     // MARK: Helpers
 
-    /// Builds the FCPXML, then asks where to save it.
-    private func exportFCPXML() {
+    /// Saves the edit to Downloads and opens it in the chosen app.
+    private func export() {
         guard !isExporting else { return }
         isExporting = true
+        let target = exportTarget
         Task {
             defer { isExporting = false }
             do {
-                exportFile = FCPXMLFile(text: try await model.makeFCPXML())
-                isExporterPresented = true
+                exportNotice = try await model.export(to: target).notice
             } catch {
                 model.errorMessage = "Couldn't export: \(error.localizedDescription)"
             }
         }
+    }
+
+    private var noticeBinding: Binding<Bool> {
+        Binding(
+            get: { exportNotice != nil },
+            set: { if !$0 { exportNotice = nil } }
+        )
     }
 
     private var inspectorBinding: Binding<Bool> {
@@ -239,6 +254,38 @@ struct ContentView: View {
     private static func isMediaFile(_ url: URL) -> Bool {
         guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
         return type.conforms(to: .audiovisualContent)
+    }
+}
+
+/// Opens the repetition screen. Shown once every clip is transcribed; turns
+/// into a spinner while the search runs.
+private struct RepetitionButton: View {
+    let model: EditorViewModel
+
+    var body: some View {
+        if model.repetition.isSearching {
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: 28)
+                .help("Looking for repeated sentences…")
+                .accessibilityIdentifier("repetitionSearching")
+        } else if model.canFindRepetition && model.repetition.phase == .idle {
+            HStack(spacing: 8) {
+                Button("Repetition", systemImage: "rectangle.split.2x1") {
+                    model.findRepetition()
+                }
+                .labelStyle(.titleAndIcon)
+                .help("Find sentences said more than once and pick the better take, two at a time")
+                .accessibilityIdentifier("repetitionButton")
+                if let message = model.repetition.message {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .accessibilityIdentifier("repetitionMessage")
+                }
+            }
+        }
     }
 }
 

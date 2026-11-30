@@ -10,7 +10,7 @@ import Observation
 /// Owns transcripts and the transcription runs for the clips on the timeline.
 ///
 /// The editor hands it each clip as soon as it's placed; it checks the engine,
-/// uses the selected model (cheapest available by default), and fills in each
+/// uses the selected model (the first one offered by default), and fills in each
 /// clip's transcript chunk by chunk. Clips handed over while a run is going
 /// wait their turn: nothing already running is cancelled.
 @Observable
@@ -43,7 +43,7 @@ final class TranscriptionController {
     /// word timing done. Only these can tell speech from everything else.
     private(set) var completedClipIDs: Set<UUID> = []
 
-    /// The user's pick, remembered across launches. `nil` means the cheapest available model.
+    /// The user's pick, remembered across launches. `nil` means the first model offered.
     var preferredModelID: String? {
         didSet {
             defaults?.set(preferredModelID, forKey: Self.modelDefaultsKey)
@@ -58,13 +58,13 @@ final class TranscriptionController {
 
     // MARK: Derived
 
-    /// Models to offer: the catalog narrowed to what the engine reports, cheapest first.
+    /// Models to offer: what the engine reports (the catalog until it has), in order.
     var availableModels: [TranscriptionModel] {
         if case .ready(let models) = engineStatus { return models }
         return TranscriptionModel.catalog
     }
 
-    /// The model a run will use: the user's pick if it's available, otherwise the cheapest.
+    /// The model a run will use: the user's pick if it's available, otherwise the first one offered.
     var selectedModel: TranscriptionModel { model(preferring: preferredModelID) }
 
     var isRunning: Bool { phase == .running }

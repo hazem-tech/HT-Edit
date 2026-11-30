@@ -246,8 +246,18 @@ nonisolated enum MediaFixtures {
 /// Imports generated fixtures when UI tests launch the app with
 /// `-UITestFixture kind[,kind…]`. (One comma-separated value: AppKit treats any
 /// extra bare launch argument as a file to open and then skips the main window.)
+/// Real media files can be passed instead, one path per line, in the
+/// `UITestMedia` environment variable (the README screenshots use the speaker video).
 enum UITestSupport {
+    static let mediaEnvironmentKey = "UITestMedia"
+
     static func importFixtureIfRequested(into model: EditorViewModel) async {
+        if let paths = ProcessInfo.processInfo.environment[mediaEnvironmentKey] {
+            let urls = paths.split(separator: "\n").map { URL(filePath: String($0)) }
+            Log.importing.notice("UI-test media: \(urls.count) file(s)")
+            model.add(urls: urls)
+            return
+        }
         let arguments = ProcessInfo.processInfo.arguments
         guard let flag = arguments.firstIndex(of: "-UITestFixture"), flag + 1 < arguments.count else { return }
         let kinds = arguments[flag + 1]

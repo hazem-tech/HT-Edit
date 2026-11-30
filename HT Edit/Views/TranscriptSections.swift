@@ -46,8 +46,8 @@ struct TranscriptSections: View {
 
             Section {
                 Picker("Model", selection: modelSelection) {
-                    ForEach(Array(controller.availableModels.enumerated()), id: \.element.id) { index, option in
-                        Text(index == 0 ? "\(option.displayName) (cheapest)" : option.displayName)
+                    ForEach(controller.availableModels) { option in
+                        Text(option.displayName)
                             .tag(option.id)
                     }
                 }
@@ -83,18 +83,7 @@ struct TranscriptSections: View {
                     TranscriptRows(model: model, segments: segments, lines: TranscriptRows.lines(of: segments, model: model))
                 }
             } header: {
-                HStack {
-                    Text("Transcript")
-                    Spacer()
-                    Button("Copy", systemImage: "doc.on.doc") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(TranscriptTimeline.plainText(segments), forType: .string)
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .disabled(segments.isEmpty)
-                    .help("Copy the transcript with timestamps")
-                }
+                Text("Transcript")
             } footer: {
                 if !segments.isEmpty {
                     WordTimingNote(status: controller.wordTimingStatus, failure: controller.wordTimingFailure) {
@@ -466,7 +455,7 @@ private struct ReviewControls: View {
                 .menuIndicator(.visible)
                 .fixedSize()
                 .disabled(!hasTranscript || review.isRunning)
-                .help("Ready-made questions: find repetition, pick the worst parts (fillers included), grammar check")
+                .help("Ready-made questions: fact check, pick the worst parts (fillers included), grammar check")
                 .accessibilityIdentifier("reviewPresetsMenu")
                 if review.isRunning {
                     ProgressView()

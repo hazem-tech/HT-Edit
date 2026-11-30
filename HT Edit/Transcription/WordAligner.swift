@@ -114,7 +114,11 @@ nonisolated enum AlignmentProtocol {
             let times = aligned.words.map { word in
                 word.map { TranscriptWord(start: chunk.lowerBound + $0.start, end: chunk.lowerBound + $0.end, text: "") }
             }
-            segment.words = TranscriptWords.filling(words, times: times, in: segment)
+            let filled = TranscriptWords.filling(words, times: times, in: segment)
+            let bounds = TranscriptWords.bounds(of: segment, words: filled)
+            segment.start = bounds.start
+            segment.end = bounds.end
+            segment.words = filled
             return segment
         }
     }

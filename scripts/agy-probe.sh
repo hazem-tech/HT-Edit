@@ -22,10 +22,13 @@ fi
 echo "✓ agy: $agy ($("$agy" --version 2>&1 | head -1))"
 
 echo "\n== agy models =="
-if ! "$agy" models; then
+if ! models="$("$agy" models)"; then
   echo "✗ 'agy models' failed: run agy once in Terminal to sign in."
   exit 1
 fi
+echo "$models"
+echo "\n== Gemini models HT Edit offers (slugs, in agy's order) =="
+print -r -- "$models" | grep -oiE 'gemini-[0-9][a-z0-9.-]*' | tr 'A-Z' 'a-z' | sed 's/[.-]*$//' | awk '!seen[$0]++'
 
 echo "\n== Making a test clip with speech =="
 say -o "$work/probe.aiff" "Hello from H T Edit. This is the second sentence."

@@ -36,23 +36,30 @@ nonisolated enum TranscriptWords {
         let total = weights.reduce(0, +)
         let span = max(0, segment.end - segment.start)
         var start = segment.start
-        return zip(words, weights).map { word, weight in
+        return withLength(zip(words, weights).map { word, weight in
             let end = start + span * weight / total
             defer { start = end }
             return TranscriptWord(start: start, end: end, text: word, isApproximate: true)
-        }
+        })
     }
+
+    /// Shortest time a word is given. A word with no length can't be
+    /// highlighted while it plays and is left out of the captions.
+    static let minimumDuration = 0.04
 
     /// Combines `words` with the aligner's times for them (in the same order;
     /// `nil` for a word it couldn't place, such as digits).
     ///
-    /// A missing time is filled from the neighbors: the word gets the gap
-    /// between them, or shares the previous word's span when there's no gap.
-    /// Times are kept in order and inside `segment`.
+    /// The aligner's times are trusted over the line's own: the model only
+    /// guesses when a line starts and ends, so measured words may fall outside
+    /// it and the line is stretched to hold them (see `bounds`). A missing time
+    /// is filled from the neighbors: the word gets the gap between them. Times
+    /// are kept in order and every word gets at least `minimumDuration`.
     static func filling(_ words: [String], times: [TranscriptWord?], in segment: TranscriptSegment) -> [TranscriptWord] {
         precondition(words.count == times.count)
-        let lower = segment.start
-        let upper = max(segment.start, segment.end)
+        let measured = times.compactMap { $0 }
+        let lower = min(segment.start, measured.map(\.start).min() ?? segment.start)
+        let upper = max(lower, segment.end, measured.map(\.end).max() ?? segment.end)
         var result: [TranscriptWord] = []
         result.reserveCapacity(words.count)
         for (index, text) in words.enumerated() {
@@ -66,6 +73,38 @@ nonisolated enum TranscriptWords {
                 let end = min(max(next, floor), upper)
                 result.append(TranscriptWord(start: floor, end: end, text: text, isApproximate: true))
             }
+        }
+        return withLength(result)
+    }
+
+    /// The time a line takes: its own, stretched to hold all of its words.
+    static func bounds(of segment: TranscriptSegment, words: [TranscriptWord]) -> (start: Double, end: Double) {
+        let start = min(segment.start, words.first?.start ?? segment.start)
+        let end = max(segment.end, words.last?.end ?? segment.end, start)
+        return (start, end)
+    }
+
+    /// `words` (in time order) with every word at least `minimumDuration`
+    /// long. Words squeezed to nothing at the same point are laid one after
+    /// another from that point.
+    static func withLength(_ words: [TranscriptWord]) -> [TranscriptWord] {
+        var result = words
+        var index = 0
+        while index < result.count {
+            guard result[index].end - result[index].start < minimumDuration else { index += 1; continue }
+            // The run of too-short words starting here.
+            var runEnd = index + 1
+            while runEnd < result.count, result[runEnd].end - result[runEnd].start < minimumDuration,
+                  result[runEnd].start - result[runEnd - 1].end < minimumDuration {
+                runEnd += 1
+            }
+            let count = runEnd - index
+            let start = result[index].start
+            for offset in 0..<count {
+                result[index + offset].start = start + minimumDuration * Double(offset)
+                result[index + offset].end = start + minimumDuration * Double(offset + 1)
+            }
+            index = runEnd
         }
         return result
     }

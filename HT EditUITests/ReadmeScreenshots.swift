@@ -28,28 +28,40 @@ final class ReadmeScreenshots: XCTestCase {
         capture(app, as: "empty-state")
     }
 
-    /// Two landscape clips on one timeline: the clip sidebar, the clip-boundary
-    /// line, the removed (dimmed) parts and the live settings.
+    /// The speaker video twice on one timeline: the clip sidebar, the
+    /// clip-boundary line, the removed (dimmed) parts and the live settings.
     @MainActor
     func testLandscapeTimeline() throws {
-        let app = launchAndWaitForAnalysis(fixtures: "h264Landscape,h264Landscape", clips: 2)
+        let app = launchAndWaitForAnalysis(copies: 2)
         capture(app, as: "landscape")
     }
 
-    /// A vertical video: the player sits beside the timeline.
+    /// The speaker video: vertical, so the player sits beside the timeline.
     @MainActor
     func testPortraitLayout() throws {
-        let app = launchAndWaitForAnalysis(fixtures: "portrait", clips: 1)
+        let app = launchAndWaitForAnalysis(copies: 1)
         capture(app, as: "portrait")
     }
 
     // MARK: Helpers
 
+    /// The speaker video bundled with the UI tests (`Fixtures/speaker.mp4`).
+    static var speakerVideo: URL? {
+        let bundle = Bundle(for: ReadmeScreenshots.self)
+        return bundle.url(forResource: "speaker", withExtension: "mp4")
+            ?? bundle.url(forResource: "speaker", withExtension: "mp4", subdirectory: "Fixtures")
+    }
+
     @MainActor
-    private func launchAndWaitForAnalysis(fixtures: String, clips: Int) -> XCUIApplication {
+    private func launchAndWaitForAnalysis(copies clips: Int) -> XCUIApplication {
         let app = XCUIApplication()
         // The fake transcriber stands in for Antigravity, as in the other UI tests.
-        app.launchArguments = ["-UITestFixture", fixtures, "-UITestFakeTranscription", "1"]
+        app.launchArguments = ["-UITestFakeTranscription", "1"]
+        guard let video = Self.speakerVideo else {
+            XCTFail("speaker.mp4 isn't in the UI test bundle")
+            return app
+        }
+        app.launchEnvironment["UITestMedia"] = Array(repeating: video.path(percentEncoded: false), count: clips).joined(separator: "\n")
         app.launch()
 
         XCTAssertTrue(app.timeline.waitForExistence(timeout: 30), "Timeline didn't appear")

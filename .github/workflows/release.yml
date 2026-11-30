@@ -3,9 +3,14 @@ name: Release
 # Builds HT Edit and attaches it to a GitHub Release, with the appcast that
 # the app's built-in updater (Sparkle) reads.
 #
-#   git tag v0.1.1 && git push origin v0.1.1
+# Runs on every push to main (a merged pull request): the latest v* tag's
+# patch number goes up by one (v0.1.0 → v0.1.1) and that tag is created.
+# A push that only changes docs doesn't release. It also runs for a tag
+# pushed by hand:
 #
-# or run it by hand from the Actions tab (it then needs a tag name).
+#   git tag v0.2.0 && git push origin v0.2.0
+#
+# or from the Actions tab (it then needs a tag name).
 #
 # Repository secrets (Settings ▸ Secrets and variables ▸ Actions):
 # - CODESIGN_P12_BASE64, CODESIGN_P12_PASSWORD: a self-signed code-signing
@@ -22,7 +27,11 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
   workflow_dispatch:
     inputs:
       tag:
@@ -31,6 +40,10 @@ on:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 env:
   PROJECT: HT Edit.xcodeproj
@@ -45,10 +58,32 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Version
         run: |
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          set -e
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            tag="${{ github.event.inputs.tag }}"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"
+          elif existing="$(git tag --points-at HEAD --list 'v*' | sort -V | tail -1)" && [ -n "$existing" ]; then
+            # This commit is already released (or tagged by hand).
+            tag="$existing"
+          else
+            # A merge to main: the next patch version after the latest tag.
+            latest="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -1)"
+            latest="${latest:-v0.0.0}"
+            IFS=. read -r major minor patch <<< "${latest#v}"
+            tag="v$major.$minor.$((patch + 1))"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$tag" -m "HT Edit ${tag#v}"
+            # Pushed with GITHUB_TOKEN, so it doesn't start this workflow again.
+            git push origin "$tag"
+          fi
+          echo "Releasing $tag"
           echo "TAG=$tag" >> "$GITHUB_ENV"
           echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
 

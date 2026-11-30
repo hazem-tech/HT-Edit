@@ -1,18 +1,25 @@
 name: README screenshots
 
 # Runs the ReadmeScreenshots UI tests on macOS, exports the screenshots to
-# docs/screenshots/ and commits them to the branch that triggered the run.
+# docs/screenshots/ and commits them.
+#
+# On a pull request that touches the app or the screenshots, the commit goes
+# onto the pull request's own branch, so the refreshed screenshots are part
+# of the pull request and land on main with it: no separate commit on main.
+# Run it by hand (Actions ▸ README screenshots) to refresh them on any branch.
 # Pushes made with GITHUB_TOKEN don't trigger workflows, so this can't loop.
 
 on:
   workflow_dispatch:
-  push:
+  pull_request:
     paths:
+      - "HT Edit/**"
       - "HT EditUITests/ReadmeScreenshots.swift"
+      - "HT EditUITests/Fixtures/**"
       - ".github/workflows/screenshots.yml"
 
 concurrency:
-  group: screenshots-${{ github.ref }}
+  group: screenshots-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -30,8 +37,16 @@ jobs:
     name: Capture README screenshots
     runs-on: xcode-27
     timeout-minutes: 30
+    # A fork's branch can't be pushed to from here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    env:
+      BRANCH: ${{ github.head_ref || github.ref_name }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The branch itself, not the pull request's merge commit, so the
+          # screenshots can be committed on top of it.
+          ref: ${{ github.head_ref || github.ref }}
 
       - name: Allow UI automation
         run: sudo automationmodetool enable-automationmode-without-authentication || true
@@ -94,4 +109,4 @@ jobs:
             exit 0
           fi
           git commit -m "Update README screenshots"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          git push origin "HEAD:${BRANCH}"

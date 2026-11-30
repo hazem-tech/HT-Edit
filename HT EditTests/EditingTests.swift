@@ -59,16 +59,23 @@ struct NonSpeechPlannerTests {
         #expect(same(result, [(0, 0.85), (2.2, 2.85)]))
     }
 
-    @Test func soundInAPauseIsKeptAsSpeech() {
-        // Words at 1–2 and 5–6 s; something loud at 3–4 s the transcript missed.
+    @Test func loudSoundWithoutWordsIsCut() {
+        // Words at 1–2 and 5–6 s; something loud at 3–4 s the transcript has no
+        // words for (a breath, a noise, a mumble): it goes, however loud.
         let levels = makeLevels(quiet(1) + loud(1) + quiet(1) + loud(1) + quiet(1) + loud(1) + quiet(1))
         let result = ranges([word(1, 2), word(5, 6)], duration: 7, levels: levels)
-        #expect(same(result, [(0, 0.85), (2.2, 2.85), (4.2, 4.85), (6.2, 7)], tolerance: 0.011))
+        #expect(same(result, [(0, 0.85), (2.2, 4.85), (6.2, 7)], tolerance: 0.011))
     }
 
-    @Test func aClickInAPauseDoesntStopTheCut() {
-        // A 20 ms click at 3 s in a quiet pause.
-        let levels = makeLevels(quiet(1) + loud(1) + quiet(1) + loud(0.02) + quiet(0.98) + loud(1) + quiet(1))
+    @Test func aLoudBreathBetweenSentencesIsCut() {
+        // A 0.3 s breath at 2.6 s, as loud as speech.
+        let levels = makeLevels(quiet(1) + loud(1) + quiet(0.6) + loud(0.3) + quiet(0.6) + loud(1) + quiet(1))
+        let result = ranges([word(1, 2), word(3.5, 4.5)], duration: 5.5, levels: levels)
+        #expect(same(result, [(0, 0.85), (2.2, 3.35), (4.7, 5.5)], tolerance: 0.011))
+    }
+
+    @Test func theMarginsAroundWordsAreAlwaysKept() {
+        let levels = makeLevels(loud(6))
         let result = ranges([word(1, 2), word(4, 5)], duration: 6, levels: levels)
         #expect(same(result, [(0, 0.85), (2.2, 3.85), (5.2, 6)], tolerance: 0.011))
     }

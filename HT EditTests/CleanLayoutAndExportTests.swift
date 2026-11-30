@@ -220,7 +220,8 @@ struct TranscriptReviewTests {
     }
 
     @Test func presetTitlesSendTheirFullInstruction() {
-        #expect(ReviewPreset.instruction(for: " find repetition ") == ReviewPreset.repetition.instruction)
+        #expect(ReviewPreset.instruction(for: " fact check ") == ReviewPreset.factCheck.instruction)
+        #expect(ReviewPreset.allCases.map(\.title) == ["Fact check", "Pick worst parts", "Grammar check"])
         #expect(ReviewPreset.instruction(for: "Is this funny?") == "Is this funny?")
     }
 
@@ -481,7 +482,6 @@ struct AppSettingsTests {
     @Test func captionTitleIsBasicUntilOneIsPicked() throws {
         let defaults = try #require(UserDefaults(suiteName: "HTEditTests-\(UUID().uuidString)"))
         #expect(ExportSettings.captionTitle(defaults) == .basic)
-        #expect(ExportSettings.includesCaptions(defaults))
         let picked = FCPXMLTitle(uid: "~/Titles.localized/Mine/Big/Big.moti", name: "Big")
         ExportSettings.setCaptionTitle(picked, defaults)
         #expect(ExportSettings.captionTitle(defaults) == picked)

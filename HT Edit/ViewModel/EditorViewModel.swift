@@ -57,6 +57,8 @@ final class EditorViewModel {
     let transcription: TranscriptionController
     /// Questions asked about the transcript, and the words they highlight.
     let review: TranscriptReview
+    /// The repetition screen: pairs of retakes to choose between.
+    let repetition: RepetitionReview
     private(set) var clips: [Clip] = []
     private(set) var currentTime: CMTime = .zero
     private(set) var silences: [CMTimeRange] = []
@@ -221,11 +223,13 @@ final class EditorViewModel {
         analyzer: AudioLevelAnalyzer = AudioLevelAnalyzer(),
         transcription: TranscriptionController = .live(),
         review: TranscriptReview = .live(),
+        repetition: RepetitionReview = .live(),
         projectStore: ProjectStore? = nil
     ) {
         self.analyzer = analyzer
         self.transcription = transcription
         self.review = review
+        self.repetition = repetition
         self.projectStore = projectStore
         self.player = AVPlayer()
         configurePlayer()
@@ -238,11 +242,13 @@ final class EditorViewModel {
         settings: SilenceSettings = .default,
         transcription: TranscriptionController = TranscriptionController(engine: AgyEngine(), cache: nil, defaults: nil),
         review: TranscriptReview = TranscriptReview(engine: AgyEngine()),
+        repetition: RepetitionReview = RepetitionReview(engine: AgyEngine()),
         projectStore: ProjectStore? = nil
     ) {
         self.analyzer = AudioLevelAnalyzer(cache: nil)
         self.transcription = transcription
         self.review = review
+        self.repetition = repetition
         self.projectStore = projectStore
         self.player = AVPlayer()
         self.clips = analyzedClips.map { entry in
@@ -306,6 +312,7 @@ final class EditorViewModel {
         selectedWordIDs = selectedWordIDs.filter { id in !removedPrefixes.contains { id.hasPrefix($0) } }
         selectionAnchor = nil
         review.forgetWords { id in removedPrefixes.contains { id.hasPrefix($0) } }
+        repetition.finish()
         transcription.remove(ids)
         levelsRevision += 1
         layoutDidChange()
@@ -402,6 +409,7 @@ final class EditorViewModel {
         selectedWordIDs = []
         selectionAnchor = nil
         review.clear()
+        repetition.finish()
         transcription.transcribe(placedClips)
         recomputeSkips()
     }
@@ -442,6 +450,37 @@ final class EditorViewModel {
     /// Asks the transcript review `instruction` about the words that are kept.
     func runReview(_ instruction: String) {
         review.run(instruction, segments: timelineTranscript, deleted: deletedWordIDs, model: transcription.selectedModel.id)
+    }
+
+    // MARK: Repetition
+
+    /// Whether the repetition screen can be opened: every clip on the
+    /// timeline is transcribed, with its word timing done.
+    var canFindRepetition: Bool {
+        let placed = placedClips
+        return !placed.isEmpty && !transcription.isRunning
+            && placed.allSatisfy { transcription.completedClipIDs.contains($0.id) }
+    }
+
+    /// Looks for repeated sentences among the kept words; the repetition
+    /// screen opens once pairs are found.
+    func findRepetition() {
+        guard canFindRepetition else { return }
+        if isPlaying { player.pause() }
+        repetition.start(segments: timelineTranscript, deleted: deletedWordIDs, model: transcription.selectedModel.id)
+    }
+
+    /// Applies `choice` to the pair shown: the takes not kept are deleted.
+    func resolveRepetition(_ choice: RepetitionChoice) {
+        let ids = repetition.decide(choice)
+        guard !ids.isEmpty else { return }
+        deletedWordIDs.formUnion(ids)
+        recomputeSkips()
+    }
+
+    /// The clip a word belongs to, for playing a take on its own.
+    func clip(for word: TimelineWord) -> Clip? {
+        clips.first { $0.id == word.clipID }
     }
 
     /// The ids of `words` that are shown: in Clean, cut words are hidden.
@@ -610,11 +649,12 @@ final class EditorViewModel {
 
     // MARK: Export
 
-    /// The edit as Final Cut Pro XML: every placed clip, with the pieces of it
-    /// that are kept (and its markers), referencing the original files; a
-    /// disabled Adjustment Clip over it all, and the kept words as captions.
+    /// The edit as FCPXML for `target`: every placed clip, with the pieces of
+    /// it that are kept (and its markers), referencing the original files,
+    /// and the kept words as captions (plus, for Final Cut, a disabled
+    /// Adjustment Clip over it all).
     func makeFCPXML(
-        includesCaptions: Bool = ExportSettings.includesCaptions(),
+        for target: ExportTarget = .finalCut,
         title: FCPXMLTitle = ExportSettings.captionTitle()
     ) async throws -> String {
         let placed = placedClips
@@ -626,8 +666,13 @@ final class EditorViewModel {
         let sources = zip(placed, pieces).map { clip, pieces in
             (url: clip.url, name: clip.name, duration: clip.duration.seconds, pieces: pieces)
         }
-        let captions = includesCaptions ? self.captions : []
-        return try await FCPXMLExporter.document(projectName: exportName, sources: sources, captions: captions, title: title)
+        return try await FCPXMLExporter.document(projectName: exportName, sources: sources, captions: captions, title: title, target: target)
+    }
+
+    /// Exports the edit for `target` to Downloads and opens it there.
+    func export(to target: ExportTarget) async throws -> ExportResult {
+        let document = try await makeFCPXML(for: target)
+        return try await ExportWriter.write(document: document, captions: captions, name: exportName, target: target)
     }
 
     /// The kept words as captions, in the edit's time.

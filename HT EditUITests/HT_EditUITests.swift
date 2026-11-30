@@ -171,7 +171,7 @@ final class HT_EditUITests: XCTestCase {
         let presets = app.descendants(matching: .any).matching(identifier: "reviewPresetsMenu").firstMatch
         expect(presets.waitForExistence(timeout: 5), "Presets menu not found", app)
         presets.click()
-        let item = app.menuItems["Find repetition"]
+        let item = app.menuItems["Fact check"]
         expect(item.waitForExistence(timeout: 3), "Preset menu item not found", app)
         item.click()
 
@@ -191,6 +191,41 @@ final class HT_EditUITests: XCTestCase {
         expect(app.timeline.exists, "Timeline is gone in Clean", app)
         expect(app.buttons["exportButton"].isEnabled, "Export should be enabled with a clip", app)
         add(XCTAttachment(screenshot: app.screenshot()))
+    }
+
+    // MARK: Repetition
+
+    /// Once the transcript is done, Repetition (top left) searches with a
+    /// spinner, then shows the two takes side by side; → keeps the right one
+    /// and, with no pair left, the editor comes back.
+    @MainActor
+    func testRepetitionScreenPicksATake() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestFakeTranscription", "1"]
+        let bundle = Bundle(for: HT_EditUITests.self)
+        guard let video = bundle.url(forResource: "speaker", withExtension: "mp4")
+            ?? bundle.url(forResource: "speaker", withExtension: "mp4", subdirectory: "Fixtures") else {
+            return XCTFail("speaker.mp4 isn't in the UI test bundle")
+        }
+        // 12 s: long enough for the fake transcriber's retake.
+        app.launchEnvironment["UITestMedia"] = video.path(percentEncoded: false)
+        app.launch()
+        expect(app.timeline.waitForExistence(timeout: 30), "Timeline didn't appear", app)
+
+        let button = app.descendants(matching: .any).matching(identifier: "repetitionButton").firstMatch
+        expect(button.waitForExistence(timeout: 30), "Repetition button didn't appear after transcription", app)
+        button.click()
+        let screen = app.descendants(matching: .any).matching(identifier: "repetitionScreen").firstMatch
+        expect(screen.waitForExistence(timeout: 15), "The repetition screen didn't open", app)
+        let left = app.descendants(matching: .any).matching(identifier: "repetitionLeftText").firstMatch
+        let right = app.descendants(matching: .any).matching(identifier: "repetitionRightText").firstMatch
+        expect(left.exists && right.exists, "Both takes should show", app)
+        add(XCTAttachment(screenshot: app.screenshot()))
+
+        app.typeKey(.rightArrow, modifierFlags: [])
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: screen)
+        expect(XCTWaiter().wait(for: [closed], timeout: 10) == .completed, "→ should decide the only pair and close the screen", app)
+        expect(app.timeline.waitForExistence(timeout: 10), "The editor should come back", app)
     }
 
     // MARK: Zoom

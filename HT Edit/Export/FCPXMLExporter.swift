@@ -2,16 +2,15 @@
 //  FCPXMLExporter.swift
 //  HT Edit
 //
-//  Writes the edit as Final Cut Pro XML (FCPXML 1.13): one project whose
-//  spine holds a clip for each kept piece, referencing the original files,
-//  with a disabled Adjustment Clip over the whole edit and the captions as
-//  titles above it. Final Cut Pro 11 and later import it. Nothing is rendered.
+//  Writes the edit as Final Cut Pro XML: one project whose spine holds a clip
+//  for each kept piece, referencing the original files, with the captions as
+//  titles above it. For Final Cut Pro (FCPXML 1.13, Final Cut 11 and later) a
+//  disabled Adjustment Clip goes over the whole edit; DaVinci Resolve gets
+//  FCPXML 1.10, which it imports, without it. Nothing is rendered.
 //
 
 import AVFoundation
 import CoreMedia
-import SwiftUI
-import UniformTypeIdentifiers
 
 /// What the export needs to know about one media file.
 nonisolated struct FCPXMLMedia: Equatable, Sendable {
@@ -92,12 +91,14 @@ nonisolated enum FCPXMLExporter {
     ///     to the clip it starts in.
     ///   - adjustmentClip: adds a disabled Adjustment Clip on lane 1 over the
     ///     whole edit, connected to the first clip.
+    ///   - version: the FCPXML version written.
     static func document(
         projectName: String,
         clips: [FCPXMLClip],
         captions: [Caption] = [],
         title: FCPXMLTitle = .basic,
-        adjustmentClip: Bool = true
+        adjustmentClip: Bool = true,
+        version: String = version
     ) -> String {
         let firstVideo = clips.first { $0.media.frameDuration != nil && $0.media.videoSize != nil }?.media
         let sequenceFrame = firstVideo?.frameDuration ?? defaultFrameDuration
@@ -299,7 +300,7 @@ nonisolated enum FCPXMLExporter {
         var lines = [
             #"<?xml version="1.0" encoding="UTF-8"?>"#,
             "<!DOCTYPE fcpxml>",
-            #"<fcpxml version="\#(version)">"#,
+            #"<fcpxml version="\#(escape(version))">"#,
             "    <resources>",
         ]
         lines += resources.map { indent($0, by: 2) }
@@ -514,41 +515,39 @@ nonisolated enum FCPXMLExporter {
         return CMTime(value: frameNumber * frame.value, timescale: frame.timescale)
     }
 
-    /// Loads each clip's media and writes the document.
+    /// Loads each clip's media and writes the document for `target`.
     static func document(
         projectName: String,
         sources: [(url: URL, name: String, duration: Double, pieces: [KeptPiece])],
         captions: [Caption] = [],
-        title: FCPXMLTitle = .basic
+        title: FCPXMLTitle = .basic,
+        target: ExportTarget = .finalCut
     ) async throws -> String {
         var clips: [FCPXMLClip] = []
         for source in sources {
             let loaded = try await media(url: source.url, name: source.name, duration: source.duration)
             clips.append(FCPXMLClip(media: loaded, pieces: source.pieces))
         }
-        return document(projectName: projectName, clips: clips, captions: captions, title: title)
-    }
-}
-
-/// An `.fcpxml` file, for the save panel.
-nonisolated struct FCPXMLFile: FileDocument {
-    static let contentType = UTType(filenameExtension: "fcpxml") ?? .xml
-    static var readableContentTypes: [UTType] { [contentType] }
-
-    var text: String
-
-    init(text: String) {
-        self.text = text
+        return document(projectName: projectName, clips: clips, captions: captions, target: target, title: title)
     }
 
-    init(configuration: ReadConfiguration) throws {
-        guard let data = configuration.file.regularFileContents, let text = String(data: data, encoding: .utf8) else {
-            throw CocoaError(.fileReadCorruptFile)
+    /// The document for `target`: Final Cut gets everything, Resolve a
+    /// version it imports, without Final Cut's own effects and templates.
+    static func document(
+        projectName: String,
+        clips: [FCPXMLClip],
+        captions: [Caption],
+        target: ExportTarget,
+        title: FCPXMLTitle = .basic
+    ) -> String {
+        switch target {
+        case .finalCut:
+            document(projectName: projectName, clips: clips, captions: captions, title: title)
+        case .davinciResolve:
+            document(projectName: projectName, clips: clips, captions: captions, title: .basic, adjustmentClip: false, version: resolveVersion)
         }
-        self.text = text
     }
 
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: Data(text.utf8))
-    }
+    /// The newest FCPXML version DaVinci Resolve imports.
+    static let resolveVersion = "1.10"
 }
