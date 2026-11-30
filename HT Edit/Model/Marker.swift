@@ -9,7 +9,7 @@ import Foundation
 ///
 /// Stored against its clip, so it moves with the clip when clips are
 /// reordered and is ready to be written out per clip when exporting.
-nonisolated struct Marker: Identifiable, Equatable, Sendable {
+nonisolated struct Marker: Identifiable, Equatable, Codable, Sendable {
     let id: UUID
     var clipID: UUID
     /// Seconds within the clip.

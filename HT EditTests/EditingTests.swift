@@ -20,38 +20,67 @@ struct NonSpeechPlannerTests {
 
     private let clip = UUID()
 
-    private func word(_ start: Double, _ end: Double) -> TimelineWord {
-        TimelineWord(id: "\(start)", clipID: clip, start: start, end: end, clipStart: start, clipEnd: end, text: "w", isApproximate: false)
+    private func word(_ start: Double, _ end: Double, approximate: Bool = false) -> TimelineWord {
+        TimelineWord(id: "\(start)", clipID: clip, start: start, end: end, clipStart: start, clipEnd: end, text: "w", isApproximate: approximate)
     }
 
-    private func ranges(_ words: [TimelineWord], duration: Double = 10) -> [(Double, Double)] {
-        NonSpeechPlanner.ranges(words: words, clipDuration: duration).map { ($0.lowerBound, $0.upperBound) }
+    private func ranges(_ words: [TimelineWord], duration: Double = 10, levels: AudioLevels? = nil) -> [(Double, Double)] {
+        NonSpeechPlanner.ranges(words: words, clipDuration: duration, levels: levels).map { ($0.lowerBound, $0.upperBound) }
     }
 
-    private func same(_ actual: [(Double, Double)], _ expected: [(Double, Double)]) -> Bool {
-        actual.count == expected.count && zip(actual, expected).allSatisfy { isClose($0.0, $1.0, tolerance: 1e-9) && isClose($0.1, $1.1, tolerance: 1e-9) }
+    private func same(_ actual: [(Double, Double)], _ expected: [(Double, Double)], tolerance: Double = 1e-9) -> Bool {
+        actual.count == expected.count && zip(actual, expected).allSatisfy { isClose($0.0, $1.0, tolerance: tolerance) && isClose($0.1, $1.1, tolerance: tolerance) }
     }
 
     @Test func cutsBeforeBetweenAndAfterTheWords() {
-        // Speech 1–2 and 3–4 s in a 10 s clip.
+        // Speech 1–2 and 3–4 s in a 10 s clip: 0.15 s kept before words, 0.2 s after.
         let result = ranges([word(1, 2), word(3, 4)])
-        #expect(same(result, [(0, 0.9), (2.1, 2.9), (4.1, 10)]))
+        #expect(same(result, [(0, 0.85), (2.2, 2.85), (4.2, 10)]))
     }
 
     @Test func shortPausesBetweenWordsAreKept() {
-        let result = ranges([word(0, 1), word(1.2, 2), word(2.29, 3)], duration: 3)
-        #expect(result.isEmpty, "pauses under 0.3 s, and speech up to both edges")
+        let result = ranges([word(0, 1), word(1.8, 2.5), word(2.9, 3)], duration: 3)
+        #expect(result.isEmpty, "what's left of a 0.8 s pause after the margins is under 0.5 s")
+    }
+
+    @Test func estimatedWordsGetWiderMargins() {
+        let result = ranges([word(1, 2, approximate: true)], duration: 4)
+        #expect(same(result, [(0, 0.7), (2.4, 4)]))
     }
 
     @Test func overlappingWordsDontOpenAGap() {
         // The second word ends before the first: the gap starts after the longest one.
         let result = ranges([word(0, 3), word(1, 2), word(4, 5)], duration: 5)
-        #expect(same(result, [(3.1, 3.9)]))
+        #expect(same(result, [(3.2, 3.85)]))
     }
 
     @Test func wordsOutOfOrderAreSorted() {
         let result = ranges([word(3, 4), word(1, 2)], duration: 4)
-        #expect(same(result, [(0, 0.9), (2.1, 2.9)]))
+        #expect(same(result, [(0, 0.85), (2.2, 2.85)]))
+    }
+
+    @Test func soundInAPauseIsKeptAsSpeech() {
+        // Words at 1–2 and 5–6 s; something loud at 3–4 s the transcript missed.
+        let levels = makeLevels(quiet(1) + loud(1) + quiet(1) + loud(1) + quiet(1) + loud(1) + quiet(1))
+        let result = ranges([word(1, 2), word(5, 6)], duration: 7, levels: levels)
+        #expect(same(result, [(0, 0.85), (2.2, 2.85), (4.2, 4.85), (6.2, 7)], tolerance: 0.011))
+    }
+
+    @Test func aClickInAPauseDoesntStopTheCut() {
+        // A 20 ms click at 3 s in a quiet pause.
+        let levels = makeLevels(quiet(1) + loud(1) + quiet(1) + loud(0.02) + quiet(0.98) + loud(1) + quiet(1))
+        let result = ranges([word(1, 2), word(4, 5)], duration: 6, levels: levels)
+        #expect(same(result, [(0, 0.85), (2.2, 3.85), (5.2, 6)], tolerance: 0.011))
+    }
+
+    @Test func nothingIsCutWhereLevelsArentAnalyzedYet() {
+        let levels = makeLevels(quiet(1) + loud(1) + Array(repeating: AudioLevels.unanalyzed, count: 200))
+        let result = ranges([word(1, 2)], duration: 4, levels: levels)
+        #expect(same(result, [(0, 0.85)], tolerance: 0.011))
+    }
+
+    @Test func nothingIsCutBeforeTheAudioIsAnalyzed() {
+        #expect(ranges([word(1, 2)], duration: 4, levels: .empty).isEmpty)
     }
 
     @Test func aClipWithoutWordsKeepsEverything() {
@@ -438,7 +467,8 @@ struct AutomaticTranscriptionTests {
         #expect(model.timelineTranscript.map(\.text) == ["words"])
         #expect(controller.completedClipIDs == Set(model.clips.map(\.id)))
         #expect(engine.calls.count == 1)
-        // Speech 0.5–1.5 s: the rest isn't speech.
-        #expect(matches(model.nonSpeechRanges, [(0, 0.4), (1.6, 3)], tolerance: 0.05))
+        // Speech 0.5–1.5 s (estimated): too little before it to cut, and the
+        // tone at 2–3 s is kept: it may be speech the transcript missed.
+        #expect(model.nonSpeechRanges.isEmpty)
     }
 }

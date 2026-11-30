@@ -10,7 +10,7 @@ import Foundation
 /// Padding is *kept* audio: `paddingStart` is trimmed off the beginning of each
 /// silence (so the tail of the previous word survives) and `paddingEnd` is
 /// trimmed off the end of each silence (so the breath before the next word survives).
-nonisolated struct SilenceSettings: Equatable, Hashable, Sendable {
+nonisolated struct SilenceSettings: Equatable, Hashable, Codable, Sendable {
     /// Windows whose RMS level is below this value (dBFS) are considered silent.
     var thresholdDB: Double = -70
     /// Seconds of audio kept after speech ends, before the silence region starts.

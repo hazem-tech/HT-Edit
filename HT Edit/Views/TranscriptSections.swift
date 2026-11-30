@@ -1,5 +1,5 @@
 //
-//  TranscriptPanel.swift
+//  TranscriptSections.swift
 //  HT Edit
 //
 
@@ -7,15 +7,17 @@ import AppKit
 import CoreMedia
 import SwiftUI
 
-/// Inspector tab: the timestamped transcript, filled in automatically as
-/// soon as a clip is imported. Clicking a line's time jumps the player there.
-/// A Retry button appears only if transcription failed or was cancelled.
+/// The inspector below the silence settings: the timestamped transcript,
+/// filled in automatically as soon as a clip is imported, and the AI review.
+/// Clicking a line's time jumps the player there. A Retry button appears only
+/// if transcription failed or was cancelled. Sections only; the inspector's
+/// `Form` holds them.
 ///
 /// Every word can be selected and deleted: playback then skips it, cut at the
 /// quietest point of the pauses around it. Click a word to select it (and
 /// jump there), Shift-click to extend, Command-click to add or remove one.
 /// ⌫ cuts the selection, or restores it if it's all cut already.
-struct TranscriptPanel: View {
+struct TranscriptSections: View {
     @Bindable var model: EditorViewModel
 
     private var controller: TranscriptionController { model.transcription }
@@ -26,7 +28,7 @@ struct TranscriptPanel: View {
         #endif
         // Nothing here reads the playhead: only `TranscriptRows` follows it.
         let segments = model.timelineTranscript
-        Form {
+        Group {
             if let banner = EngineBanner(status: controller.engineStatus) {
                 Section {
                     banner
@@ -64,12 +66,21 @@ struct TranscriptPanel: View {
             }
 
             Section {
+                ReviewControls(model: model, review: model.review, hasTranscript: !segments.isEmpty)
+            } header: {
+                Text("AI Review")
+            } footer: {
+                Text("Highlights words in red; rest the pointer on a line to see why. Nothing is cut until you delete words.")
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
                 if segments.isEmpty {
                     Text(controller.isRunning ? "Transcribing…" : "The transcript appears here automatically.")
                         .foregroundStyle(.secondary)
                 } else {
                     editControls
-                    TranscriptRows(model: model, segments: segments)
+                    TranscriptRows(model: model, segments: segments, lines: TranscriptRows.lines(of: segments, model: model))
                 }
             } header: {
                 HStack {
@@ -91,10 +102,6 @@ struct TranscriptPanel: View {
                     }
                 }
             }
-        }
-        .formStyle(.grouped)
-        .task {
-            if controller.engineStatus == .unknown { await controller.refreshStatus() }
         }
     }
 
@@ -146,7 +153,7 @@ struct TranscriptPanel: View {
             .help(allDeleted ? "Put the selected words back (⌫)" : "Cut the selected words: playback skips them (⌫)")
             .accessibilityIdentifier("deleteWordsButton")
 
-            Text(selected.isEmpty ? "Select words to cut them." : "\(selected.count) word\(selected.count == 1 ? "" : "s") selected")
+            Text(selected.isEmpty ? "Click a word; Shift-click to select a range." : "\(selected.count) word\(selected.count == 1 ? "" : "s") selected")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -169,8 +176,35 @@ struct TranscriptPanel: View {
 /// each tick it finds the active line and word, and only rows whose inputs
 /// changed are drawn again.
 private struct TranscriptRows: View {
+    /// A line as shown: which segment, and its time. Worked out where the
+    /// playhead isn't read, so playback doesn't redo it 30 times a second.
+    struct Line: Identifiable {
+        /// The segment's id, so rows keep their identity as lines come and go.
+        var id: String
+        var index: Int
+        var start: Double
+        var shownStart: Double
+    }
+
     let model: EditorViewModel
     let segments: [TimelineSegment]
+    let lines: [Line]
+
+    /// The lines to show: all of them, or in Clean the ones with words left,
+    /// timed by their first kept word.
+    static func lines(of segments: [TimelineSegment], model: EditorViewModel) -> [Line] {
+        guard model.hidesRemoved else {
+            return segments.indices.map { Line(id: segments[$0].id, index: $0, start: segments[$0].start, shownStart: segments[$0].start) }
+        }
+        let deleted = model.deletedWordIDs
+        return segments.indices.compactMap { index in
+            let segment = segments[index]
+            let first = segment.words.first { !deleted.contains($0.id) }
+            guard segment.words.isEmpty || first != nil else { return nil }
+            let start = first?.start ?? segment.start
+            return Line(id: segment.id, index: index, start: start, shownStart: model.displaySeconds(forSource: start))
+        }
+    }
 
     var body: some View {
         let time = model.currentTime.seconds
@@ -181,7 +215,11 @@ private struct TranscriptRows: View {
         let firstWord = TranscriptRow.firstWordIndices(segments)
         let selection = model.selectedWordIDs
         let deleted = model.deletedWordIDs
-        ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
+        let highlights = model.review.reasons
+        let hidesDeleted = model.hidesRemoved
+        ForEach(lines) { line in
+            let index = line.index
+            let segment = segments[index]
             let isActive = index == activeIndex
             TranscriptRow(
                 model: model,
@@ -191,7 +229,11 @@ private struct TranscriptRows: View {
                     isActive: isActive,
                     activeWordID: isActive ? activeWordID : nil,
                     selection: selection,
-                    deleted: deleted
+                    deleted: deleted,
+                    highlights: highlights,
+                    hidesDeleted: hidesDeleted,
+                    start: line.start,
+                    shownStart: line.shownStart
                 )
             )
             .equatable()
@@ -216,6 +258,14 @@ private struct TranscriptRow: View, Equatable {
         var activeWordID: String?
         var selection: Set<String>
         var deleted: Set<String>
+        /// Why words are highlighted by the AI review (`TimelineWord.id` → reason).
+        var highlights: [String: String]
+        /// Clean: cut words are left out.
+        var hidesDeleted: Bool
+        /// Where the line's time jumps to (full timeline seconds), and the
+        /// time it shows (edited time, in Clean).
+        var start: Double
+        var shownStart: Double
     }
 
     let model: EditorViewModel
@@ -231,8 +281,8 @@ private struct TranscriptRow: View, Equatable {
         let segment = state.segment
         let rightToLeft = Self.isRightToLeft(segment.text)
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Button { model.seek(toSeconds: segment.start) } label: {
-                Text(TimeFormatting.string(segment.start, fractionDigits: 0))
+            Button { model.seek(toSeconds: state.start) } label: {
+                Text(TimeFormatting.string(state.shownStart, fractionDigits: 0))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
@@ -242,33 +292,72 @@ private struct TranscriptRow: View, Equatable {
             line
                 .multilineTextAlignment(rightToLeft ? .trailing : .leading)
                 .frame(maxWidth: .infinity, alignment: rightToLeft ? .trailing : .leading)
+                // Shift- and Command-clicks reach the words on the first click.
+                .background { WordClickArea() }
                 .tint(.primary)
                 .environment(\.openURL, OpenURLAction { [model] url in
                     guard url.scheme == Self.scheme, let word = Int(url.host() ?? url.path()) else { return .systemAction }
-                    let modifiers = NSEvent.modifierFlags
+                    let modifiers = WordClickArea.takeModifiers()
                     model.selectWord(at: word, extending: modifiers.contains(.shift), toggling: modifiers.contains(.command))
                     return .handled
                 })
         }
+        .modifier(HighlightHover(reasons: tooltip))
+    }
+
+    /// Why the line's words are highlighted: one “passage”: reason per run of
+    /// highlighted words, or `nil` when nothing is.
+    private var tooltip: String? {
+        guard !state.highlights.isEmpty else { return nil }
+        var lines: [String] = []
+        var run: [String] = []
+        var runReason: String?
+        func flush() {
+            if let reason = runReason, !run.isEmpty { lines.append("“\(run.joined(separator: " "))”: \(reason)") }
+            run = []
+            runReason = nil
+        }
+        for word in state.segment.words {
+            if state.hidesDeleted, state.deleted.contains(word.id) { continue }
+            let reason = state.highlights[word.id]
+            if reason != runReason { flush() }
+            if let reason {
+                runReason = reason
+                run.append(word.text)
+            }
+        }
+        flush()
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     private var line: Text {
         let segment = state.segment
         guard !segment.words.isEmpty else { return Text(segment.text) }
         var text = AttributedString()
+        var isFirst = true
         for (offset, word) in segment.words.enumerated() {
-            if offset > 0 { text += AttributedString(" ") }
+            let isDeleted = state.deleted.contains(word.id)
+            // Clean leaves cut words out altogether.
+            if isDeleted, state.hidesDeleted { continue }
+            if !isFirst { text += AttributedString(" ") }
+            isFirst = false
             var run = AttributedString(word.text)
+            // The word's index among all the words, hidden ones included.
             run.link = URL(string: "\(Self.scheme)://\(state.firstWord + offset)")
-            if state.deleted.contains(word.id) {
+            let isHighlighted = state.highlights[word.id] != nil
+            if isDeleted {
                 // Cut words look disabled, like removed parts on the timeline.
                 run.strikethroughStyle = Text.LineStyle.single
                 run.foregroundColor = Color.primary.opacity(WaveformCanvas.disabledOpacity)
+            } else if isHighlighted {
+                run.foregroundColor = Color.red
             }
             if state.selection.contains(word.id) {
                 run.backgroundColor = Color.accentColor.opacity(0.35)
             } else if word.id == state.activeWordID {
                 run.backgroundColor = Color.accentColor.opacity(0.18)
+            } else if isHighlighted {
+                run.backgroundColor = Color.red.opacity(0.15)
             }
             if word.isApproximate {
                 run.underlineStyle = Text.LineStyle(pattern: .dot, color: Color.secondary)
@@ -293,6 +382,143 @@ private struct TranscriptRow: View, Equatable {
     static func isRightToLeft(_ text: String) -> Bool {
         guard let letter = text.unicodeScalars.first(where: { CharacterSet.letters.contains($0) }) else { return false }
         return (0x0590...0x08FF).contains(letter.value) || (0xFB1D...0xFEFC).contains(letter.value)
+    }
+}
+
+/// Shows why a line's words are highlighted, in a small card under the line,
+/// as soon as the pointer rests on it. Lines without highlights get nothing,
+/// not even hover tracking, so the list scrolls as lightly as before.
+private struct HighlightHover: ViewModifier {
+    let reasons: String?
+
+    func body(content: Content) -> some View {
+        if let reasons {
+            content.modifier(HoverCard(text: reasons))
+        } else {
+            content
+        }
+    }
+}
+
+private struct HoverCard: ViewModifier {
+    let text: String
+    @State private var isShown = false
+    @State private var pending: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { inside in
+                pending?.cancel()
+                if inside {
+                    pending = Task {
+                        try? await Task.sleep(for: .milliseconds(150))
+                        guard !Task.isCancelled else { return }
+                        isShown = true
+                    }
+                } else {
+                    isShown = false
+                }
+            }
+            .onDisappear {
+                pending?.cancel()
+                isShown = false
+            }
+            // A floating card, not a popover: a popover takes the next click
+            // just to close, and list rows can't draw over their neighbors.
+            .background { HoverCardPanel(text: text, isShown: isShown) }
+    }
+}
+
+/// The AI review: a question about the transcript, typed or picked from the
+/// presets. The answer highlights words; nothing is cut until they're deleted.
+private struct ReviewControls: View {
+    let model: EditorViewModel
+    @Bindable var review: TranscriptReview
+    let hasTranscript: Bool
+    /// The field only has focus while it's clicked into: it would otherwise
+    /// take the window's first focus, and Space, M and ⌫ go to whatever's
+    /// being typed into.
+    @FocusState private var isPromptFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                TextField("Ask", text: $review.prompt, prompt: Text("Ask about the transcript…"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .focused($isPromptFocused)
+                    .onSubmit(run)
+                    .onExitCommand { isPromptFocused = false }
+                    .onAppear { isPromptFocused = false }
+                    .accessibilityIdentifier("reviewPromptField")
+                Menu {
+                    ForEach(ReviewPreset.allCases) { preset in
+                        Button(preset.title) {
+                            isPromptFocused = false
+                            review.prompt = preset.title
+                            model.runReview(preset.instruction)
+                        }
+                        .accessibilityIdentifier("reviewPreset-\(preset.rawValue)")
+                    }
+                } label: {
+                    Label("Presets", systemImage: "wand.and.stars")
+                }
+                .menuIndicator(.visible)
+                .fixedSize()
+                .disabled(!hasTranscript || review.isRunning)
+                .help("Ready-made questions: find repetition, pick the worst parts (fillers included), grammar check")
+                .accessibilityIdentifier("reviewPresetsMenu")
+                if review.isRunning {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityIdentifier("reviewProgress")
+                    Button("Cancel") { review.cancel() }
+                        .controlSize(.small)
+                } else {
+                    Button("Run", systemImage: "sparkles", action: run)
+                        .labelStyle(.iconOnly)
+                        .disabled(!canRun)
+                        .help("Highlight what this asks for (Return)")
+                        .accessibilityIdentifier("reviewRunButton")
+                }
+            }
+
+            if let error = review.errorMessage {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("reviewError")
+            } else if review.answeredInstruction != nil {
+                HStack {
+                    let count = review.highlights.count
+                    Text(count == 0 ? "Nothing found." : "\(count) highlight\(count == 1 ? "" : "s")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("reviewSummary")
+                    Spacer()
+                    if count > 0 {
+                        Button("Select") { model.selectHighlightedWords() }
+                            .controlSize(.small)
+                            .help("Select every highlighted word, so ⌫ cuts them")
+                            .accessibilityIdentifier("reviewSelectButton")
+                    }
+                    Button("Clear") { review.clear() }
+                        .controlSize(.small)
+                        .help("Remove the highlights")
+                        .accessibilityIdentifier("reviewClearButton")
+                }
+            }
+        }
+    }
+
+    private var canRun: Bool {
+        hasTranscript && !review.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func run() {
+        isPromptFocused = false
+        guard canRun else { return }
+        model.runReview(ReviewPreset.instruction(for: review.prompt))
     }
 }
 
