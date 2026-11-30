@@ -8,6 +8,7 @@
 
 import AppKit
 import Foundation
+import os
 
 nonisolated enum ExportTarget: String, CaseIterable, Identifiable, Sendable {
     case finalCut
