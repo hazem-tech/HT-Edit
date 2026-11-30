@@ -141,7 +141,7 @@ struct RepetitionSessionTests {
 struct RepetitionParsingTests {
 
     @Test func pairsAreReadFromStructuredAndTextReplies() throws {
-        let structured = #"{"status":"SUCCESS","structured_output":{"pairs":[{"firstA":1,"lastA":3,"firstB":"#4","lastB":6.0}]}}"#
+        let structured = ##"{"status":"SUCCESS","structured_output":{"pairs":[{"firstA":1,"lastA":3,"firstB":"#4","lastB":6.0}]}}"##
         #expect(try AgyOutputParser.repetitions(from: structured) == [RepetitionFinding(firstA: 1, lastA: 3, firstB: 4, lastB: 6)])
         let text = "Here you go:\n```json\n{\"pairs\":[{\"firstA\":0,\"lastA\":2,\"firstB\":3,\"lastB\":5}]}\n```"
         #expect(try AgyOutputParser.repetitions(from: text) == [RepetitionFinding(firstA: 0, lastA: 2, firstB: 3, lastB: 5)])
